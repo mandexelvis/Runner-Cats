@@ -323,7 +323,7 @@ impl View {
                 self.shake_by(0.4);
                 self.popup("KATZENMINZE!".into(), vec3(world.x, 3.0, world.dist), MINT, 60.0);
             }
-            Event::BossSeen(_) | Event::BossAct => {}
+            Event::BossSeen(_) | Event::BossAct { .. } => {}
             Event::Slam { x, z, radius } => {
                 for i in 0..4 {
                     let p = vec3(x + rng.range(-0.6, 0.6) * radius, 0.1, z + rng.range(-0.6, 0.6) * radius + i as f32 * 0.4 - 0.8);

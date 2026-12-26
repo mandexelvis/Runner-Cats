@@ -1,222 +1,10 @@
-//! Musik und Geräusche, vollständig im Programm erzeugt.
-//!
-//! Die Musik besteht aus drei gleich langen Spuren (Fläche, Lauf, Boss), die
-//! gleichzeitig laufen und je nach Lage überblendet werden.
-use std::{collections::HashMap, f32::consts::TAU, sync::mpsc::Receiver, thread};
+//! Geräusche und die Überblendung der Musik; alles entsteht im Programm.
 
+use crate::music::{self, LAYERS};
+use crate::synth::*;
+use crate::track::{Area, BossKind};
 use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound, set_sound_volume};
-
-
-
-const RATE: f32 = 44_100.0;
-const BPM: f32 = 132.0;
-const BEAT: f32 = 60.0 / BPM;
-const BARS: usize = 32;
-
-
-fn hz(note: f32) -> f32 {
-    440.0 * 2f32.powf((note - 69.0) / 12.0)
-}
-
-struct Noise(u32);
-
-impl Noise {
-    fn next(&mut self) -> f32 {
-        self.0 ^= self.0 << 13;
-        self.0 ^= self.0 >> 17;
-        self.0 ^= self.0 << 5;
-        self.0 as f32 / u32::MAX as f32 * 2.0 - 1.0
-    }
-}
-
-/// Sägezahn mit geglätteter Kante, damit er nicht klirrt.
-fn saw(phase: f32, step: f32) -> f32 {
-    let mut v = 2.0 * phase - 1.0;
-    if phase < step {
-        let t = phase / step;
-        v -= t + t - t * t - 1.0;
-    } else if phase > 1.0 - step {
-        let t = (phase - 1.0) / step;
-        v -= t * t + t + t + 1.0;
-    }
-    v
-}
-
-#[derive(Clone, Copy)]
-struct Patch {
-    /// Verstimmung der drei Sägezähne in Halbtönen.
-    detune: f32,
-    sub: f32,
-    cutoff: f32,
-    sweep: f32,
-    sweep_time: f32,
-    resonance: f32,
-    attack: f32,
-    release: f32,
-    /// Ausklingen während des Haltens; 0 hält den Ton.
-    decay: f32,
-    drive: f32,
-    width: f32,
-}
-
-struct Mix {
-    dry: Vec<[f32; 2]>,
-    send: Vec<[f32; 2]>,
-}
-
-impl Mix {
-    fn new(seconds: f32) -> Self {
-        let size = (seconds * RATE) as usize;
-        Mix { dry: vec![[0.0; 2]; size], send: vec![[0.0; 2]; size] }
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn voice(&mut self, start: f32, length: f32, note: f32, volume: f32, pan: f32, wet: f32, p: Patch) {
-        let size = self.dry.len();
-        let first = (start * RATE) as usize;
-        let count = ((length + p.release) * RATE) as usize;
-        let steps = [-p.detune, 0.0, p.detune].map(|d| hz(note + d) / RATE);
-        let mut phases = [0.13, 0.57, 0.81];
-        let mut sub = 0.0f32;
-        let (mut low, mut band) = ([0.0f32; 2], [0.0f32; 2]);
-        for i in 0..count {
-            let t = i as f32 / RATE;
-            let mut envelope = (t / p.attack).min(1.0);
-            if p.decay > 0.0 {
-                envelope *= (-t / p.decay).exp();
-            }
-            if t > length {
-                envelope *= (1.0 - (t - length) / p.release).max(0.0);
-            }
-            let mut side = [0.0f32; 2];
-            for (n, phase) in phases.iter_mut().enumerate() {
-                let v = saw(*phase, steps[n]);
-                let place = (n as f32 - 1.0) * p.width;
-                side[0] += v * (0.5 - place * 0.5);
-                side[1] += v * (0.5 + place * 0.5);
-                *phase = (*phase + steps[n]).fract();
-            }
-            sub = (sub + steps[1] * 0.5).fract();
-            let bottom = (sub * TAU).sin() * p.sub;
-            let cutoff = (p.cutoff + p.sweep * (-t / p.sweep_time).exp()).clamp(40.0, 9000.0);
-            let f = 2.0 * (std::f32::consts::PI * cutoff / RATE).sin();
-            let at = (first + i) % size;
-            for c in 0..2 {
-                // Zwei Durchläufe halten das Filter auch weit offen stabil.
-                for _ in 0..2 {
-                    low[c] += f * 0.5 * band[c];
-                    let high = side[c] - low[c] - p.resonance * band[c];
-                    band[c] += f * 0.5 * high;
-                }
-                let v = ((low[c] + bottom) * p.drive).tanh() / p.drive.max(1.0).sqrt() * envelope * volume;
-                let v = v * if c == 0 { 1.0 - pan.max(0.0) } else { 1.0 + pan.min(0.0) };
-                self.dry[at][c] += v;
-                self.send[at][c] += v * wet;
-            }
-        }
-    }
-
-    fn hit(&mut self, start: f32, length: f32, pan: f32, wet: f32, mut wave: impl FnMut(f32) -> f32) {
-        let size = self.dry.len();
-        let first = (start * RATE) as usize;
-        let count = (length * RATE) as usize;
-        for i in 0..count {
-            let end = ((count - i) as f32 / 200.0).min(1.0);
-            let v = wave(i as f32 / RATE) * end;
-            let at = (first + i) % size;
-            let pair = [v * (1.0 - pan.max(0.0)), v * (1.0 + pan.min(0.0))];
-            for c in 0..2 {
-                self.dry[at][c] += pair[c];
-                self.send[at][c] += pair[c] * wet;
-            }
-        }
-    }
-
-    fn kick(&mut self, start: f32, volume: f32) {
-        self.hit(start, 0.38, 0.0, 0.02, |t| {
-            let phase = 46.0 * t + 11.0 * (1.0 - (-t * 26.0).exp()) / 2.6;
-            ((TAU * phase).sin() * (-t * 9.0).exp() * 1.4).tanh() * volume + (1.0 - (t * 300.0).min(1.0)) * volume * 0.3
-        });
-    }
-
-    fn snare(&mut self, start: f32, volume: f32, seed: u32) {
-        let mut noise = Noise(seed | 1);
-        let mut last = 0.0;
-        self.hit(start, 0.3, 0.0, 0.32, |t| {
-            let n = noise.next();
-            let bright = n - last * 0.6;
-            last = n;
-            (bright * 0.5 * (-t * 15.0).exp() + (TAU * 188.0 * t).sin() * (-t * 24.0).exp() * 0.7) * volume
-        });
-    }
-
-    fn hat(&mut self, start: f32, volume: f32, open: bool, pan: f32, seed: u32) {
-        let mut noise = Noise(seed.wrapping_mul(7919) | 1);
-        let mut last = 0.0;
-        self.hit(start, if open { 0.22 } else { 0.06 }, pan, 0.05, |t| {
-            let n = noise.next();
-            let high = n - last;
-            last = n;
-            high * 0.5 * volume * (-t * if open { 15.0 } else { 70.0 }).exp()
-        });
-    }
-
-    /// Glocke mit metallischem Oberton.
-    fn bell(&mut self, start: f32, note: f32, volume: f32, pan: f32) {
-        let f = hz(note);
-        self.hit(start, 2.4, pan, 0.8, |t| {
-            let wobble = (TAU * f * 2.76 * t).sin() * 1.3 * (-t * 5.0).exp();
-            (TAU * f * t + wobble).sin() * volume * (-t * 2.1).exp() * (t * 400.0).min(1.0)
-        });
-    }
-
-    /// Echo und Hall; zweimal durchlaufen, damit die Schleife nahtlos schließt.
-    fn finish(mut self, echo: f32) -> Vec<[f32; 2]> {
-        let size = self.dry.len();
-        let delay = [(echo * RATE) as usize, (echo * 1.5 * RATE) as usize];
-        let mut lines = [vec![0.0f32; delay[0]], vec![0.0f32; delay[1]]];
-        let mut at = [0usize; 2];
-        let comb = [1557usize, 1617, 1491, 1422, 1277, 1356];
-        let mut combs: Vec<[Vec<f32>; 2]> = comb.iter().map(|&n| [vec![0.0; n], vec![0.0; n + 23]]).collect();
-        let mut damp = [[0.0f32; 2]; 6];
-        let mut pass = [[vec![0.0f32; 556], vec![0.0f32; 579]], [vec![0.0f32; 341], vec![0.0f32; 364]]];
-        for round in 0..2 {
-            for i in 0..size {
-                let mut wet = [0.0f32; 2];
-                for c in 0..2 {
-                    let echoed = lines[c][at[c]];
-                    lines[c][at[c]] = self.send[i][c] + echoed * 0.42;
-                    at[c] = (at[c] + 1) % delay[c];
-                    let input = self.send[i][c] + echoed * 0.6;
-                    let mut sum = 0.0;
-                    for (k, pair) in combs.iter_mut().enumerate() {
-                        let n = pair[c].len();
-                        let slot = &mut pair[c][i % n];
-                        let out = *slot;
-                        damp[k][c] = out * 0.62 + damp[k][c] * 0.38;
-                        *slot = input + damp[k][c] * 0.84;
-                        sum += out;
-                    }
-                    let mut v = sum * 0.075;
-                    for stage in &mut pass {
-                        let n = stage[c].len();
-                        let slot = &mut stage[c][i % n];
-                        let out = *slot - v * 0.5;
-                        *slot = v + out * 0.5;
-                        v = out;
-                    }
-                    wet[c] = v + echoed * 0.45;
-                }
-                if round == 1 {
-                    for c in 0..2 {
-                        self.dry[i][c] = ((self.dry[i][c] + wet[c]) * 0.9).tanh();
-                    }
-                }
-            }
-        }
-        self.dry
-    }
-}
+use std::{collections::HashMap, f32::consts::TAU, sync::mpsc, thread};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Cue {
@@ -238,7 +26,17 @@ pub enum Cue {
     Fish,
     Rage,
     Roar,
-    Warn,
+    /// Stimme eines Bosses, bevor er angreift.
+    Growl(BossKind),
+    Charge,
+    Howl,
+    Throw,
+    Beam,
+    Wave,
+    Roll,
+    Vanish,
+    /// Einschlag eines Bossangriffs.
+    Slam,
     Win,
     Lose,
     Click,
@@ -246,147 +44,54 @@ pub enum Cue {
     Shield,
 }
 
-const CUES: [Cue; 24] = [
-    Cue::Yarn, Cue::Bones, Cue::Laser, Cue::Rocket, Cue::Storm, Cue::Hit, Cue::Bark, Cue::Yelp, Cue::Meow, Cue::Hiss, Cue::Good, Cue::Bad,
-    Cue::Power, Cue::Break, Cue::Blast, Cue::Fish, Cue::Rage, Cue::Roar, Cue::Warn, Cue::Win, Cue::Lose, Cue::Click, Cue::Buy, Cue::Shield,
-];
-
-/// Akkorde je zwei Takte: Grundton und Dreiklang (MIDI), e-Moll.
-const CHORDS: [(f32, [f32; 3]); 8] = [
-    (40.0, [64.0, 67.0, 71.0]),
-    (36.0, [64.0, 67.0, 72.0]),
-    (38.0, [62.0, 66.0, 69.0]),
-    (35.0, [62.0, 66.0, 71.0]),
-    (40.0, [64.0, 67.0, 71.0]),
-    (43.0, [62.0, 67.0, 71.0]),
-    (33.0, [60.0, 64.0, 69.0]),
-    (35.0, [63.0, 66.0, 71.0]),
-];
-
-/// Hauptmelodie über 16 Takte: Beginn in Vierteln, Dauer, Ton.
-const THEME: [(f32, f32, f32); 34] = [
-    (0.0, 0.75, 76.0), (0.75, 0.75, 79.0), (1.5, 1.5, 83.0), (3.5, 0.5, 81.0), (4.0, 1.5, 79.0), (5.5, 0.5, 78.0), (6.0, 1.75, 76.0),
-    (8.0, 0.75, 76.0), (8.75, 0.75, 79.0), (9.5, 2.0, 84.0), (12.0, 1.0, 83.0), (13.0, 1.0, 79.0), (14.0, 1.75, 76.0),
-    (16.0, 0.75, 78.0), (16.75, 0.75, 81.0), (17.5, 2.0, 86.0), (20.0, 1.5, 85.0), (21.5, 0.5, 81.0), (22.0, 1.75, 78.0),
-    (24.0, 3.0, 83.0), (27.5, 0.5, 81.0), (28.0, 1.5, 78.0), (29.5, 2.0, 74.0),
-    (32.0, 1.5, 88.0), (33.5, 1.5, 86.0), (35.0, 1.0, 83.0), (36.0, 3.0, 79.0),
-    (40.0, 1.5, 86.0), (41.5, 1.5, 83.0), (43.0, 1.0, 79.0), (44.0, 3.0, 74.0),
-    (48.0, 4.0, 81.0), (52.0, 3.5, 84.0), (56.0, 7.0, 87.0),
-];
-
-fn length() -> f32 {
-    BARS as f32 * 4.0 * BEAT
+/// Alle Geräusche in der Reihenfolge, in der sie entstehen: Häufiges zuerst.
+fn cues() -> Vec<Cue> {
+    use Cue::*;
+    let mut list = vec![
+        Click, Yarn, Bones, Laser, Rocket, Storm, Hit, Bark, Yelp, Meow, Hiss, Good, Bad, Power, Break, Blast, Fish, Rage, Buy, Shield, Roar, Charge, Howl, Throw, Beam, Wave,
+        Roll, Vanish, Slam, Win, Lose,
+    ];
+    list.push(Growl(BossKind::Alpha));
+    list.extend(Area::ALL.map(|a| Growl(a.boss())));
+    list
 }
 
-fn chord(bar: usize) -> (f32, [f32; 3]) {
-    CHORDS[bar / 2 % 8]
+/// Tonhöhe, Rauheit und Beigabe der Bossstimmen.
+fn throat(kind: BossKind) -> (f32, f32, Extra) {
+    match kind {
+        BossKind::Alpha => (105.0, 0.35, Extra::None),
+        BossKind::Bruno => (62.0, 0.5, Extra::Engine),
+        BossKind::Robot => (88.0, 0.2, Extra::Robot),
+        BossKind::Poodle => (235.0, 0.2, Extra::None),
+        BossKind::Cerberus => (68.0, 0.5, Extra::Chorus),
+        BossKind::Miner => (74.0, 0.45, Extra::Stones),
+        BossKind::Thunder => (80.0, 0.4, Extra::Thunder),
+        BossKind::Admiral => (96.0, 0.25, Extra::Bubbles),
+        BossKind::Sputnik => (122.0, 0.2, Extra::Radio),
+        BossKind::Magma => (54.0, 0.6, Extra::Thunder),
+        BossKind::Dachshund => (175.0, 0.3, Extra::None),
+        BossKind::Santa => (84.0, 0.3, Extra::Sleigh),
+        BossKind::Doctor => (118.0, 0.45, Extra::Radio),
+        BossKind::Nightmare => (58.0, 0.35, Extra::Chorus),
+        BossKind::Baron => (92.0, 0.3, Extra::Rattle),
+    }
 }
 
-/// Fläche und Glocken, läuft immer mit.
-fn ground() -> Vec<[f32; 2]> {
-    let mut m = Mix::new(length());
-    let pad = Patch { detune: 0.12, sub: 0.1, cutoff: 640.0, sweep: 700.0, sweep_time: 1.2, resonance: 0.8, attack: 0.5, release: 1.2, decay: 0.0, drive: 1.0, width: 0.95 };
-    let deep = Patch { detune: 0.05, sub: 1.1, cutoff: 150.0, sweep: 90.0, sweep_time: 0.6, resonance: 0.8, attack: 0.04, release: 0.5, decay: 0.0, drive: 1.5, width: 0.2 };
-    for bar in (0..BARS).step_by(2) {
-        let start = bar as f32 * 4.0 * BEAT;
-        let (root, notes) = chord(bar);
-        for note in notes {
-            m.voice(start, 8.0 * BEAT, note - 12.0, 0.075, 0.0, 0.6, pad);
-        }
-        m.voice(start, 7.0 * BEAT, root - 12.0, 0.17, 0.0, 0.05, deep);
-        for (i, step) in [0.0f32, 1.5, 3.0, 4.5, 6.0, 7.0].into_iter().enumerate() {
-            m.bell(start + step * BEAT, notes[(i + bar / 2) % 3] + 12.0, 0.035, if i % 2 == 0 { -0.5 } else { 0.5 });
-        }
-    }
-    m.finish(BEAT * 0.75)
+#[derive(Clone, Copy, PartialEq)]
+enum Extra {
+    None,
+    Engine,
+    Robot,
+    Chorus,
+    Stones,
+    Thunder,
+    Bubbles,
+    Radio,
+    Sleigh,
+    Rattle,
 }
 
-/// Lauf: treibender Bass, gerades Schlagzeug, Leitmelodie.
-fn run() -> Vec<[f32; 2]> {
-    let mut m = Mix::new(length());
-    let bass = Patch { detune: 0.1, sub: 0.7, cutoff: 260.0, sweep: 1500.0, sweep_time: 0.06, resonance: 0.4, attack: 0.003, release: 0.03, decay: 0.24, drive: 2.6, width: 0.35 };
-    let pluck = Patch { detune: 0.06, sub: 0.0, cutoff: 800.0, sweep: 3400.0, sweep_time: 0.06, resonance: 0.4, attack: 0.003, release: 0.08, decay: 0.15, drive: 1.2, width: 0.7 };
-    let lead = Patch { detune: 0.1, sub: 0.15, cutoff: 2200.0, sweep: 1600.0, sweep_time: 0.25, resonance: 0.5, attack: 0.012, release: 0.22, decay: 2.4, drive: 1.8, width: 0.7 };
-    for bar in 0..BARS {
-        let start = bar as f32 * 4.0 * BEAT;
-        let (root, notes) = chord(bar);
-        for beat in 0..4 {
-            m.kick(start + beat as f32 * BEAT, 0.5);
-            m.hat(start + (beat as f32 + 0.5) * BEAT, 0.2, true, 0.15, (bar * 4 + beat) as u32 + 9);
-        }
-        m.snare(start + BEAT, 0.33, bar as u32 + 3);
-        m.snare(start + 3.0 * BEAT, 0.33, bar as u32 + 77);
-        if bar % 8 == 7 {
-            for k in 0..8 {
-                m.snare(start + (2.0 + k as f32 * 0.25) * BEAT, 0.08 + k as f32 * 0.03, (bar * 8 + k) as u32 + 500);
-            }
-        }
-        for step in 0..16 {
-            m.hat(start + step as f32 * BEAT / 4.0, if step % 2 == 0 { 0.07 } else { 0.045 }, false, -0.25, (bar * 16 + step) as u32 + 200);
-            if step % 4 != 0 {
-                let jump = if step % 8 == 6 { 12.0 } else if step == 15 { 7.0 } else { 0.0 };
-                m.voice(start + step as f32 * BEAT / 4.0, BEAT * 0.2, root + jump, 0.25, 0.0, 0.03, bass);
-            }
-        }
-        if bar % 8 >= 4 || bar >= 16 {
-            for step in 0..16 {
-                let note = [notes[0], notes[1], notes[2], notes[0] + 12.0][[0, 1, 2, 3, 2, 1, 0, 2][step % 8]];
-                m.voice(start + step as f32 * BEAT / 4.0, 0.07, note + 12.0, 0.04, if step % 2 == 0 { -0.6 } else { 0.6 }, 0.6, pluck);
-            }
-        }
-    }
-    for (beat, long, note) in THEME {
-        m.voice((64.0 + beat) * BEAT, long * BEAT * 0.93, note, 0.095, 0.0, 0.5, lead);
-        if beat < 32.0 {
-            m.voice(beat * BEAT, long * BEAT * 0.93, note - 12.0, 0.07, 0.0, 0.55, Patch { cutoff: 1200.0, ..lead });
-        }
-    }
-    m.finish(BEAT * 0.75)
-}
-
-/// Boss: verzerrte Akkordschläge, doppelte Trommeln, Halbton-Reibung.
-fn clash() -> Vec<[f32; 2]> {
-    let mut m = Mix::new(length());
-    let bass = Patch { detune: 0.15, sub: 0.7, cutoff: 420.0, sweep: 2100.0, sweep_time: 0.07, resonance: 0.32, attack: 0.003, release: 0.03, decay: 0.32, drive: 4.5, width: 0.5 };
-    let stab = Patch { detune: 0.18, sub: 0.2, cutoff: 900.0, sweep: 3800.0, sweep_time: 0.14, resonance: 0.45, attack: 0.004, release: 0.2, decay: 0.35, drive: 2.6, width: 1.0 };
-    let siren = Patch { detune: 0.2, sub: 0.2, cutoff: 2400.0, sweep: 900.0, sweep_time: 0.4, resonance: 0.4, attack: 0.03, release: 0.3, decay: 3.0, drive: 3.0, width: 0.8 };
-    for bar in 0..BARS {
-        let start = bar as f32 * 4.0 * BEAT;
-        let (root, notes) = chord(bar);
-        for beat in [0.0, 0.75, 1.5, 2.0, 2.75, 3.5] {
-            m.kick(start + beat * BEAT, 0.5);
-        }
-        m.snare(start + BEAT, 0.42, bar as u32 + 31);
-        m.snare(start + 3.0 * BEAT, 0.42, bar as u32 + 131);
-        if bar % 4 == 3 {
-            for k in 0..6 {
-                m.snare(start + (2.5 + k as f32 * 0.25) * BEAT, 0.14 + k as f32 * 0.05, (bar * 7 + k) as u32 + 900);
-            }
-        }
-        for step in 0..16 {
-            m.hat(start + step as f32 * BEAT / 4.0, if step % 4 == 2 { 0.2 } else { 0.08 }, step % 4 == 2, 0.2, (bar * 16 + step) as u32 + 4000);
-            if ![0, 3, 6, 8, 11, 14].contains(&step) {
-                let jump = [0.0, 0.0, 1.0, 0.0, 12.0, 0.0, 0.0, 10.0][step % 8];
-                m.voice(start + step as f32 * BEAT / 4.0, BEAT * 0.21, root + jump, 0.23, 0.0, 0.03, bass);
-            }
-        }
-        for beat in [0.0, 0.75, 1.5, 2.75] {
-            for note in notes {
-                m.voice(start + beat * BEAT, 0.14, note, 0.048, 0.0, 0.45, stab);
-            }
-        }
-        if bar % 4 == 0 {
-            m.voice(start, 6.0 * BEAT, root + 36.0, 0.05, -0.3, 0.6, siren);
-            m.voice(start + 6.0 * BEAT, 2.0 * BEAT, root + 37.0, 0.05, 0.3, 0.6, siren);
-        }
-    }
-    for (beat, long, note) in THEME {
-        m.voice((64.0 + beat) * BEAT, long * BEAT * 0.9, note, 0.075, 0.0, 0.5, siren);
-    }
-    m.finish(BEAT * 0.5)
-}
-
-fn wav(samples: &[[f32; 2]]) -> Vec<u8> {
+pub fn wav(samples: &[[f32; 2]]) -> Vec<u8> {
     let size = samples.len() as u32 * 4;
     let rate = RATE as u32;
     let mut out = Vec::with_capacity(size as usize + 44);
@@ -410,45 +115,26 @@ fn wav(samples: &[[f32; 2]]) -> Vec<u8> {
     out
 }
 
-/// Stimme aus Sägezahn und zwei wandernden Formanten: miaut, bellt und knurrt.
-struct Voice {
-    phase: f32,
-    bands: [[f32; 2]; 3],
-}
-
-impl Voice {
-    fn new() -> Voice {
-        Voice { phase: 0.0, bands: [[0.0; 2]; 3] }
-    }
-
-    fn next(&mut self, pitch: f32, formants: [f32; 3], breath: f32) -> f32 {
-        let step = pitch / RATE;
-        self.phase = (self.phase + step).fract();
-        let source = saw(self.phase, step) * 0.7 + breath;
-        let mut sum = 0.0;
-        for (i, f) in formants.into_iter().enumerate() {
-            let k = 2.0 * (std::f32::consts::PI * f / RATE).sin();
-            let [low, band] = &mut self.bands[i];
-            *low += k * *band;
-            let high = source - *low - 0.16 * *band;
-            *band += k * high;
-            sum += *band * [0.5, 0.35, 0.15][i];
-        }
-        sum
-    }
-}
-
 fn effect(cue: Cue) -> Vec<[f32; 2]> {
     let seconds = match cue {
         Cue::Win | Cue::Lose => 2.6,
         Cue::Roar | Cue::Rage | Cue::Blast => 1.7,
-        Cue::Warn | Cue::Power | Cue::Good | Cue::Bad | Cue::Break | Cue::Meow | Cue::Buy | Cue::Hiss => 0.8,
+        Cue::Growl(_) => 1.1,
+        Cue::Charge | Cue::Throw | Cue::Vanish | Cue::Slam => 1.4,
+        Cue::Howl | Cue::Beam => 1.7,
+        Cue::Roll => 2.2,
+        Cue::Wave => 3.0,
+        Cue::Power | Cue::Good | Cue::Bad | Cue::Break | Cue::Meow | Cue::Buy | Cue::Hiss => 0.8,
         Cue::Yarn | Cue::Bones | Cue::Laser | Cue::Hit | Cue::Click => 0.18,
         _ => 0.45,
     };
-    let mut noise = Noise(cue as u32 * 977 + 13);
+    let seed = cues().iter().position(|c| *c == cue).unwrap_or(0) as u32;
+    let mut noise = Noise(seed * 977 + 13);
     let (mut slow, mut slower) = (0.0f32, 0.0f32);
     let mut voice = Voice::new();
+    let mut choir = [Voice::new(), Voice::new()];
+    // Mitlaufende Phase für Töne mit freiem Verlauf
+    let mut turn = 0.0f32;
     let sine = |f: f32, t: f32| (TAU * f * t).sin();
     let square = |f: f32, t: f32| (sine(f, t) * 6.0).tanh();
     let fall = |t: f32, k: f32| (-t * k).exp();
@@ -502,7 +188,92 @@ fn effect(cue: Cue) -> Vec<[f32; 2]> {
                 let envelope = (t * 8.0).min(1.0) * (1.0 - t / seconds).max(0.0).sqrt();
                 (voice.next(74.0 + 34.0 * fall(t, 1.6), [420.0, 900.0, 2100.0], slow * 1.2) * shake * 1.7 + slower * 1.6).tanh() * envelope * 0.95
             }
-            Cue::Warn => square(740.0, t) * if t < 0.13 || (0.2..0.33).contains(&t) { 0.16 } else { 0.0 },
+            Cue::Growl(kind) => {
+                let (base, rough, extra) = throat(kind);
+                let k = t / seconds;
+                // Ansetzen, aufbäumen, abfallen
+                let pitch = base * (0.85 + 0.55 * (k * 2.6).min(1.0) - 0.5 * k);
+                let shake = 1.0 + rough * sine(23.0 + base * 0.06, t) + rough * 0.6 * sine(41.0, t);
+                let envelope = (t * 16.0).min(1.0) * ((1.0 - k) * 2.2).min(1.0);
+                let open = 0.6 + 0.6 * (k * std::f32::consts::PI).sin();
+                let formants = [430.0 * open + base, 980.0 * open + base, 2300.0];
+                let mut v = voice.next(pitch, formants, slow * (0.5 + rough)) * shake * 1.8;
+                match extra {
+                    Extra::None => {}
+                    Extra::Engine => v += saw((38.0 * t + 12.0 * t * t).fract(), 0.002) * 0.45,
+                    Extra::Robot => v = v * (0.35 + 0.9 * square(61.0, t)) + square(180.0 + 90.0 * (t * 9.0).floor().rem_euclid(3.0), t) * 0.14,
+                    Extra::Chorus => {
+                        v += choir[0].next(pitch * 0.76, formants, slow * 0.5) * shake * 1.2;
+                        v += choir[1].next(pitch * 1.43, formants, slow * 0.3) * 0.9;
+                    }
+                    Extra::Stones => v += slower * 5.0 * sine(13.0, t).max(0.0).powi(4),
+                    Extra::Thunder => v += slower * 5.5 * fall(t, 1.6) + n * fall(t, 30.0) * 0.5,
+                    Extra::Bubbles => {
+                        turn += (240.0 + 420.0 * (t * 9.0).fract()) / RATE;
+                        v = v * (0.65 + 0.35 * sine(17.0, t)) + (TAU * turn).sin() * (1.0 - (t * 9.0).fract()) * 0.35;
+                    }
+                    Extra::Radio => v = ((v * 3.5).tanh() * 0.6 + n * 0.09) * if (t * 13.0).fract() < 0.86 { 1.0 } else { 0.25 },
+                    Extra::Sleigh => v += (sine(4180.0, t) + sine(5370.0, t)) * fall((t * 5.5).fract() / 5.5, 22.0) * 0.22,
+                    Extra::Rattle => v += (sine(1350.0, t) + sine(2120.0, t) * 0.7) * fall((t * 15.0).fract() / 15.0, 95.0) * 0.6,
+                }
+                v.tanh() * envelope * 0.95
+            }
+            Cue::Charge => {
+                // Zweimal scharren, dann stürmt es heran
+                let scratch = |at: f32| if t > at { (n - slow) * ((t - at) * 40.0).min(1.0) * fall(t - at, 11.0) } else { 0.0 };
+                let rush = ((t - 0.5) / 0.75).clamp(0.0, 1.0);
+                let hooves = fall((t * (7.0 + 6.0 * rush)).fract() * 0.1, 34.0) * sine(62.0, t);
+                let v = (scratch(0.0) + scratch(0.24)) * 0.55 + (slower * 5.0 + hooves * 0.9 + slow * 0.8) * rush * rush;
+                v.tanh() * ((seconds - t) * 7.0).min(1.0) * 0.95
+            }
+            Cue::Howl => {
+                let k = t / seconds;
+                let pitch = 210.0 + 250.0 * (1.0 - fall(t, 3.6)) - 130.0 * (k - 0.6).max(0.0) * 2.5 + 7.0 * sine(5.6, t);
+                let envelope = (t * 9.0).min(1.0) * ((1.0 - k) * 2.6).min(1.0);
+                let formants = [520.0, 1050.0, 2600.0];
+                let far = if t > 0.35 { choir[0].next(pitch * 1.26, formants, slow * 0.2) * 0.45 } else { 0.0 };
+                (voice.next(pitch, formants, slow * 0.25) + far + choir[1].next(pitch * 0.995, formants, 0.0) * 0.4) * envelope * 0.62
+            }
+            Cue::Throw => {
+                // Ächzender Wurf, dann pfeift es von oben herab
+                let grunt = voice.next(130.0 * fall(t, 2.5) + 50.0, [560.0, 1100.0, 2300.0], slow) * fall(t, 7.0) * 1.5;
+                let drop = ((t - 0.18) / 1.05).clamp(0.0, 1.0);
+                turn += (1650.0 - 1150.0 * drop) / RATE;
+                let whistle = ((TAU * turn).sin() + 0.3 * (TAU * turn * 2.0).sin()) * (drop * 4.0).min(1.0) * (0.25 + 0.75 * drop) * 0.26;
+                (grunt + whistle + slow * drop * drop * 0.9).tanh() * ((seconds - t) * 12.0).min(1.0) * 0.9
+            }
+            Cue::Beam => {
+                // Lädt hörbar auf; die Entladung ist der Einschlag selbst (`Slam`)
+                let k = (t / 1.2).min(1.0);
+                turn += (70.0 + 420.0 * k * k) / RATE;
+                let hum = saw(turn.fract(), 0.012) * 0.45 + saw((turn * 1.503).fract(), 0.016) * 0.3;
+                let flicker = 0.7 + 0.3 * square(9.0 + 22.0 * k, t);
+                let load = (hum * flicker + (n - slow) * 0.22 * k) * (0.15 + 0.85 * k) * ((seconds - t) * 5.0).min(1.0);
+                (load * 1.3).tanh() * 0.75
+            }
+            Cue::Wave => {
+                // Anlauf, dann drei Brecher im Takt der Einschläge (1,3 / 2,05 / 2,8 s)
+                let k = ((t + 0.2) / 0.75).fract();
+                let nth = ((t + 0.2) / 0.75).floor();
+                let swell = k * k * (1.0 - k).powf(0.25) * 1.6;
+                let tone = sine(52.0 + 9.0 * nth, t) * swell * 0.8;
+                ((slower * 6.5 + slow * 0.9 * k) * swell + tone).tanh() * (0.4 + 0.2 * nth).min(1.0) * ((seconds - t) * 9.0).min(1.0) * 0.95
+            }
+            Cue::Roll => {
+                let k = t / seconds;
+                turn += (4.0 + 7.0 * k) / RATE;
+                let bump = (1.0 - turn.fract()).powi(3);
+                let rumble = slower * (4.0 + 5.0 * bump) + sine(44.0, t) * (0.35 + 0.6 * bump) + slow * bump * 0.8;
+                rumble.tanh() * (t * 5.0).min(1.0) * (0.45 + 0.55 * k) * ((1.0 - k) * 5.0).min(1.0) * 0.95
+            }
+            Cue::Vanish => {
+                // Rückwärts klingendes Flüstern
+                let k = t / seconds;
+                let breath = voice.next(1.0, [700.0 + 900.0 * k, 1700.0 - 500.0 * k, 3200.0], (n - slow) * 1.4);
+                let shimmer = (sine(622.3, t) + sine(659.3, t) + sine(932.3, t)) * 0.1;
+                (breath + shimmer * (0.6 + 0.4 * sine(7.0, t))) * k * k * ((1.0 - k) * 16.0).min(1.0) * 1.3
+            }
+            Cue::Slam => (slower * fall(t, 3.4) * 8.0 + slide(105.0, 27.0, 7.0, t) * fall(t, 3.0) * 1.5 + n * fall(t, 26.0) + slow * fall(t, 8.0) * 1.2).tanh() * 0.95,
             Cue::Win => notes(&[(0.0, 659.3), (0.14, 784.0), (0.28, 987.8), (0.42, 1318.5), (0.8, 1174.7), (0.95, 1318.5)], 2.6) * 0.2 + notes(&[(0.42, 329.6), (0.42, 493.9), (0.95, 329.6)], 1.8) * 0.16,
             Cue::Lose => notes(&[(0.0, 493.9), (0.3, 466.2), (0.6, 440.0), (0.9, 329.6)], 2.4) * 0.22 + slower * fall(t, 2.0) * 1.2,
             Cue::Click => notes(&[(0.0, 740.0), (0.03, 1108.7)], 34.0) * 0.2,
@@ -515,8 +286,16 @@ fn effect(cue: Cue) -> Vec<[f32; 2]> {
 }
 
 enum Ready {
-    Music(usize, Vec<u8>),
+    Music(Area, usize, Vec<u8>),
     Effect(Cue, Vec<u8>),
+}
+
+/// Die drei Spuren einer Welt.
+struct Band {
+    area: Area,
+    layers: [Option<Sound>; LAYERS],
+    levels: [f32; LAYERS],
+    started: bool,
 }
 
 /// Lage der Musik.
@@ -529,60 +308,72 @@ pub enum Mood {
 }
 
 pub struct Audio {
-    incoming: Option<Receiver<Ready>>,
-    music: [Option<Sound>; 3],
-    started: bool,
+    sender: mpsc::Sender<Ready>,
+    incoming: mpsc::Receiver<Ready>,
+    /// Zuletzt gewünschte Welten; ältere werden freigegeben.
+    bands: Vec<Band>,
+    /// Welt, deren Musik gerade zu hören ist.
+    current: Option<Area>,
     effects: HashMap<Cue, Sound>,
     last: HashMap<Cue, f64>,
-    levels: [f32; 3],
     pub music_volume: f32,
     pub sound_volume: f32,
 }
 
+/// Mehr Welten zugleich lohnen den Speicher nicht: Eine belegt gut 60 MB.
+const MOST_BANDS: usize = 3;
+
 impl Audio {
     /// Erzeugt alles nebenläufig, damit das Fenster sofort reagiert.
     pub fn new() -> Audio {
-        let (send, receive) = std::sync::mpsc::channel();
-        for (i, track) in [ground as fn() -> Vec<[f32; 2]>, run, clash].into_iter().enumerate() {
-            let send = send.clone();
-            thread::spawn(move || send.send(Ready::Music(i, wav(&track()))));
-        }
+        let (sender, incoming) = mpsc::channel();
+        let send = sender.clone();
         thread::spawn(move || {
-            for cue in CUES {
+            for cue in cues() {
                 if send.send(Ready::Effect(cue, wav(&effect(cue)))).is_err() {
                     return;
                 }
             }
         });
-        Audio {
-            incoming: Some(receive),
-            music: [None, None, None],
-            started: false,
-            effects: HashMap::new(),
-            last: HashMap::new(),
-            levels: [0.0; 3],
-            music_volume: 0.5,
-            sound_volume: 0.7,
+        Audio { sender, incoming, bands: Vec::new(), current: None, effects: HashMap::new(), last: HashMap::new(), music_volume: 0.5, sound_volume: 0.7 }
+    }
+
+    /// Stellt die Musik einer Welt bereit, ohne sie schon zu spielen.
+    pub fn prepare(&mut self, area: Area) {
+        if self.bands.iter().any(|b| b.area == area) {
+            return;
+        }
+        if self.bands.len() >= MOST_BANDS {
+            if let Some(old) = self.bands.iter().position(|b| Some(b.area) != self.current) {
+                self.bands.remove(old);
+            }
+        }
+        self.bands.push(Band { area, layers: [const { None }; LAYERS], levels: [0.0; LAYERS], started: false });
+        for layer in 0..LAYERS {
+            let send = self.sender.clone();
+            thread::spawn(move || send.send(Ready::Music(area, layer, wav(&music::track(area, layer)))));
         }
     }
 
-    pub async fn update(&mut self, mood: Mood, dt: f32) {
+    pub async fn update(&mut self, area: Area, mood: Mood, dt: f32) {
+        self.prepare(area);
         // Höchstens ein Stück je Bild laden, damit nichts stockt.
-        match self.incoming.as_ref().map(|i| i.try_recv()) {
-            Some(Ok(Ready::Music(i, bytes))) => self.music[i] = load_sound_from_bytes(&bytes).await.ok(),
-            Some(Ok(Ready::Effect(cue, bytes))) => {
+        match self.incoming.try_recv() {
+            Ok(Ready::Music(area, layer, bytes)) => {
+                if let Some(band) = self.bands.iter_mut().find(|b| b.area == area) {
+                    band.layers[layer] = load_sound_from_bytes(&bytes).await.ok();
+                }
+            }
+            Ok(Ready::Effect(cue, bytes)) => {
                 if let Ok(sound) = load_sound_from_bytes(&bytes).await {
                     self.effects.insert(cue, sound);
                 }
             }
-            Some(Err(std::sync::mpsc::TryRecvError::Disconnected)) => self.incoming = None,
-            _ => {}
+            Err(_) => {}
         }
-        if !self.started && self.music.iter().all(Option::is_some) {
-            self.started = true;
-            for sound in self.music.iter().flatten() {
-                play_sound(sound, PlaySoundParams { looped: true, volume: 0.0 });
-            }
+        // Die alte Welt klingt weiter, bis die neue vollständig ist.
+        if self.bands.iter().any(|b| b.area == area && b.layers.iter().all(Option::is_some)) {
+            self.current = Some(area);
         }
         let goal = match mood {
             Mood::Menu => [0.85, 0.28, 0.0],
@@ -590,10 +381,20 @@ impl Audio {
             Mood::Boss => [0.25, 0.0, 0.78],
             Mood::Over => [0.8, 0.0, 0.0],
         };
-        for i in 0..3 {
-            self.levels[i] += (goal[i] - self.levels[i]) * (1.0 - (-dt * 2.0).exp());
-            if let Some(sound) = self.music[i].as_ref().filter(|_| self.started) {
-                set_sound_volume(sound, self.levels[i] * self.music_volume);
+        for band in &mut self.bands {
+            let on = Some(band.area) == self.current;
+            if on && !band.started {
+                band.started = true;
+                for sound in band.layers.iter().flatten() {
+                    play_sound(sound, PlaySoundParams { looped: true, volume: 0.0 });
+                }
+            }
+            for (i, sound) in band.layers.iter().enumerate() {
+                let goal = if on { goal[i] } else { 0.0 };
+                band.levels[i] += (goal - band.levels[i]) * (1.0 - (-dt * 2.0).exp());
+                if let Some(sound) = sound.as_ref().filter(|_| band.started) {
+                    set_sound_volume(sound, band.levels[i] * self.music_volume);
+                }
             }
         }
     }
@@ -607,6 +408,7 @@ impl Audio {
             Cue::Hit => 0.05,
             Cue::Bark | Cue::Yelp => 0.16,
             Cue::Meow | Cue::Hiss => 0.35,
+            Cue::Slam => 0.12,
             _ => 0.05,
         };
         if self.last.get(&cue).is_some_and(|t| now - t < pause) {
@@ -621,12 +423,35 @@ impl Audio {
             Cue::Bark => 0.35,
             Cue::Fish => 0.45,
             Cue::Blast => 0.5,
+            Cue::Growl(_) => 0.6,
+            Cue::Charge | Cue::Howl | Cue::Wave | Cue::Roll | Cue::Slam => 0.75,
+            Cue::Beam | Cue::Throw => 0.6,
             _ => 0.7,
         };
         if let Some(sound) = self.effects.get(&cue) {
             play_sound(sound, PlaySoundParams { looped: false, volume: loudness * self.sound_volume });
         }
     }
+}
+
+/// Schreibt alle Stücke und Geräusche als WAV: `--listen <Ordner>`.
+pub fn export(folder: &str) -> std::io::Result<()> {
+    std::fs::create_dir_all(folder)?;
+    let tracks = Area::ALL.into_iter().flat_map(|a| (0..LAYERS).map(move |l| (a, l)));
+    thread::scope(|scope| {
+        let work: Vec<_> = tracks
+            .map(|(area, layer)| {
+                let name = format!("{folder}/{:02}_{}_{}.wav", area as usize + 1, format!("{area:?}").to_lowercase(), ["ground", "run", "boss"][layer]);
+                scope.spawn(move || std::fs::write(name, wav(&music::track(area, layer))))
+            })
+            .collect();
+        work.into_iter().try_for_each(|w| w.join().expect("Klangerzeugung"))
+    })?;
+    for cue in cues() {
+        let name = format!("{cue:?}").to_lowercase().replace(['(', ')'], "_");
+        std::fs::write(format!("{folder}/fx_{}.wav", name.trim_end_matches('_')), wav(&effect(cue)))?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -643,23 +468,8 @@ mod tests {
     }
 
     #[test]
-    fn ground_track_is_clean() {
-        check("Fläche", &ground());
-    }
-
-    #[test]
-    fn run_track_is_clean() {
-        check("Lauf", &run());
-    }
-
-    #[test]
-    fn boss_track_is_clean() {
-        check("Boss", &clash());
-    }
-
-    #[test]
     fn effects_are_clean() {
-        for cue in CUES {
+        for cue in cues() {
             check(&format!("{cue:?}"), &effect(cue));
         }
     }

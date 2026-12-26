@@ -3,7 +3,7 @@
 use crate::audio::{Audio, Cue, Mood};
 use crate::save::Progress;
 use crate::scene::{self, View};
-use crate::sim::{Event, Input, State, World};
+use crate::sim::{Attack, Event, Input, State, World};
 use crate::track::*;
 use crate::ui::{CYAN, DIM, GOLD, GREEN, NIGHT, PALE, PINK, RED, Ui, fade};
 use macroquad::prelude::*;
@@ -402,7 +402,8 @@ fn sound(audio: &mut Audio, event: &Event, now: f64) {
             Weapon::Storm => Cue::Storm,
         },
         Event::Hit { .. } | Event::CrateHit { .. } => Cue::Hit,
-        Event::Blast { .. } | Event::Slam { .. } => Cue::Blast,
+        Event::Blast { .. } => Cue::Blast,
+        Event::Slam { .. } => Cue::Slam,
         Event::Kill { breed: Breed::Bulldog, .. } => Cue::Blast,
         Event::Kill { .. } => Cue::Yelp,
         Event::Bite { .. } => Cue::Bark,
@@ -422,8 +423,22 @@ fn sound(audio: &mut Audio, event: &Event, now: f64) {
         }
         Event::Fish { .. } => Cue::Fish,
         Event::Rage => Cue::Rage,
-        Event::BossSeen(_) => Cue::Roar,
-        Event::BossAct => Cue::Warn,
+        Event::BossSeen(kind) => {
+            audio.play(Cue::Growl(*kind), now);
+            Cue::Roar
+        }
+        Event::BossAct { kind, attack } => {
+            audio.play(Cue::Growl(*kind), now);
+            match attack {
+                Attack::Charge => Cue::Charge,
+                Attack::Pack => Cue::Howl,
+                Attack::Throw => Cue::Throw,
+                Attack::Beams => Cue::Beam,
+                Attack::Wave => Cue::Wave,
+                Attack::Roll => Cue::Roll,
+                Attack::Vanish => Cue::Vanish,
+            }
+        }
         Event::BossDown { .. } => {
             audio.play(Cue::Win, now);
             Cue::Blast

@@ -153,6 +153,24 @@ pub struct Boss {
     turn: usize,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Attack {
+    /// Sturmlauf auf einer Bahn.
+    Charge,
+    /// Ruft eine Meute.
+    Pack,
+    /// Wirft Knochen aufs Rudel.
+    Throw,
+    /// Strahlen auf zwei von drei Bahnen.
+    Beams,
+    /// Alle drei Bahnen nacheinander.
+    Wave,
+    /// Felsen, Schneebälle und Ähnliches.
+    Roll,
+    /// Unverwundbar hinter einer Meute.
+    Vanish,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum State {
     Run,
@@ -177,7 +195,7 @@ pub enum Event {
     Fish { x: f32, z: f32 },
     Rage,
     BossSeen(BossKind),
-    BossAct,
+    BossAct { kind: BossKind, attack: Attack },
     Slam { x: f32, z: f32, radius: f32 },
     BossDown { kind: BossKind, x: f32, z: f32 },
     Travel(Area),
@@ -983,38 +1001,38 @@ impl World {
         let angry = b.health < b.full * 0.45;
         b.turn += 1;
         b.act = 1.0;
-        self.events.push(Event::BossAct);
         let pace = if angry { 0.75 } else { 1.0 };
         let mut lane = |x: f32, half: f32, left: f32, dash: bool| {
             self.zones.push(Zone { x, z: self.dist, shape: Shape::Lane(half), left, total: left, dash });
         };
-        // Angriffsarten: 0 Sturmlauf, 1 Meute, 2 Wurf, 3 Strahlen auf zwei von drei Bahnen,
-        // 4 Welle über alle drei Bahnen nacheinander, 5 Rollendes, 6 unsichtbar hinter einer Meute
-        let order: &[u8] = match b.kind {
-            BossKind::Alpha => &[0, 1],
-            BossKind::Bruno => &[0, 1, 0, 2],
-            BossKind::Robot => &[3, 2, 1, 3],
-            BossKind::Poodle => &[2, 1, 0, 2],
-            BossKind::Cerberus => &[2, 3, 0, 1],
-            BossKind::Miner => &[5, 0, 5, 1],
-            BossKind::Thunder => &[3, 4, 2, 4],
-            BossKind::Admiral => &[5, 1, 4, 0],
-            BossKind::Sputnik => &[2, 4, 3, 2],
-            BossKind::Magma => &[5, 2, 0, 4],
-            BossKind::Dachshund => &[0, 1, 5, 1],
-            BossKind::Santa => &[5, 1, 2, 5],
-            BossKind::Doctor => &[2, 6, 3, 1],
-            BossKind::Nightmare => &[6, 4, 2, 3],
-            BossKind::Baron => &[1, 6, 5, 4, 3],
+        use Attack::*;
+        let order: &[Attack] = match b.kind {
+            BossKind::Alpha => &[Charge, Pack],
+            BossKind::Bruno => &[Charge, Pack, Charge, Throw],
+            BossKind::Robot => &[Beams, Throw, Pack, Beams],
+            BossKind::Poodle => &[Throw, Pack, Charge, Throw],
+            BossKind::Cerberus => &[Throw, Beams, Charge, Pack],
+            BossKind::Miner => &[Roll, Charge, Roll, Pack],
+            BossKind::Thunder => &[Beams, Wave, Throw, Wave],
+            BossKind::Admiral => &[Roll, Pack, Wave, Charge],
+            BossKind::Sputnik => &[Throw, Wave, Beams, Throw],
+            BossKind::Magma => &[Roll, Throw, Charge, Wave],
+            BossKind::Dachshund => &[Charge, Pack, Roll, Pack],
+            BossKind::Santa => &[Roll, Pack, Throw, Roll],
+            BossKind::Doctor => &[Throw, Vanish, Beams, Pack],
+            BossKind::Nightmare => &[Vanish, Wave, Throw, Beams],
+            BossKind::Baron => &[Pack, Vanish, Roll, Wave, Beams],
         };
-        match order[b.turn % order.len()] {
-            0 => {
+        let attack = order[b.turn % order.len()];
+        self.events.push(Event::BossAct { kind: b.kind, attack });
+        match attack {
+            Attack::Charge => {
                 b.goal = self.x.clamp(-2.9, 2.9);
                 lane(b.goal, 1.45, 1.35 * pace, true);
                 b.wait = 3.4 * pace;
             }
-            attack @ (1 | 6) => {
-                if attack == 6 {
+            Attack::Pack | Attack::Vanish => {
+                if attack == Attack::Vanish {
                     b.veil = 2.4;
                 }
                 let breed = if matches!(b.kind, BossKind::Alpha | BossKind::Bruno | BossKind::Nightmare) { Breed::Pug } else { Breed::Shepherd };
@@ -1026,7 +1044,7 @@ impl World {
                 self.spawn(What::Pack { breed, n, health, x, spread: 2.6 }, b.z + 1.5);
                 b.wait = 3.0 * pace;
             }
-            2 => {
+            Attack::Throw => {
                 let n = if angry { 5 } else { 3 };
                 for i in 0..n {
                     let x = if i == 0 { self.x } else { self.rng.range(-HALF + 1.0, HALF - 1.0) };
@@ -1037,7 +1055,7 @@ impl World {
                 b.goal = self.rng.range(-2.6, 2.6);
                 b.wait = 3.2 * pace;
             }
-            4 => {
+            Attack::Wave => {
                 // Hinter der Welle ist es sicher: in die Bahn wechseln, die schon getroffen ist.
                 let side = self.rng.sign();
                 for i in 0..3 {
@@ -1046,7 +1064,7 @@ impl World {
                 b.goal = 0.0;
                 b.wait = 4.4 * pace;
             }
-            5 => {
+            Attack::Roll => {
                 let n = if angry { 4 } else { 3 };
                 for i in 0..n {
                     let x = if i == 0 { self.x } else { (self.rng.below(3) as f32 - 1.0) * 2.9 };
@@ -1055,7 +1073,7 @@ impl World {
                 b.goal = self.rng.range(-2.4, 2.4);
                 b.wait = 4.0 * pace;
             }
-            _ => {
+            Attack::Beams => {
                 let free = self.rng.below(3);
                 for i in (0..3).filter(|i| *i != free) {
                     lane((i as f32 - 1.0) * HALF * 0.667, HALF * 0.333, 1.6 * pace, false);

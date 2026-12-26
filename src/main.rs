@@ -7,6 +7,8 @@ mod gfx;
 mod glyphs;
 mod mesh;
 mod models;
+mod music;
+mod neon;
 mod outfits;
 mod play;
 mod save;
@@ -16,6 +18,7 @@ mod sculpt;
 mod shaders;
 mod shots;
 mod sim;
+mod synth;
 #[cfg(test)]
 mod tests;
 mod track;
@@ -117,6 +120,10 @@ impl Game {
             set_fullscreen(self.settings.fullscreen);
         }
         self.ui.begin();
+        let area = match &self.mode {
+            Mode::Menu(_, world) => world.area,
+            Mode::Play(play) => play.world.area,
+        };
         let mood = match &mut self.mode {
             Mode::Menu(..) => {
                 self.menu_frame(dt);
@@ -150,7 +157,12 @@ impl Game {
         if self.ui.clicked {
             self.audio.play(Cue::Click, get_time());
         }
-        self.audio.update(mood, dt).await;
+        self.audio.update(area, mood, dt).await;
+        // Die nächste Endloswelt gleich zu Beginn der jetzigen laden: Das Laden stockt kurz,
+        // und am Anfang einer Welt stört das nicht.
+        if matches!(&self.mode, Mode::Play(play) if play.world.level.is_none()) {
+            self.audio.prepare(area.ahead(1));
+        }
     }
 
     fn menu_frame(&mut self, dt: f32) {
@@ -349,6 +361,12 @@ async fn main() {
         let _ = std::fs::write(save::folder().join("crash.txt"), info.to_string());
     }));
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--listen") {
+        if let Err(e) = audio::export(args.get(2).map_or("sounds", |s| s)) {
+            eprintln!("Klänge nicht geschrieben: {e}");
+        }
+        return;
+    }
     if args.get(1).is_some_and(|a| a == "--film") {
         let mut game = Game::new(Settings { music: 0.0, sound: 0.0, ..Default::default() }, Progress::default(), false);
         shots::film(&mut game, args.get(2).map_or("film", |s| s)).await;

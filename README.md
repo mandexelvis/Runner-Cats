@@ -14,7 +14,7 @@ Crowd Runner in 2,5D-Ansicht von hinten: Dein Katzenrudel rennt und schießt von
 Tore lassen das Rudel wachsen, Kisten bringen Waffen und Drohnen, und am Ende jedes Levels wartet ein Hund,
 der größer ist als alle davor.
 
-Figuren, Kulissen, Musik und Geräusche entstehen vollständig im Programm. Es gibt keine einzige Bild-, Modell- oder Klangdatei.
+Figuren, Kulissen, Musik und Geräusche entstehen vollständig im Programm. Jede der 14 Welten hat ihre eigene Musik, jeder Boss seine eigene Stimme. Es gibt keine einzige Bild-, Modell- oder Klangdatei.
 
 ## Losrennen
 
@@ -89,12 +89,14 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 | `src/scenery.rs`, `src/worlds.rs`, `src/glyphs.rs` | Kulissen und Neonschrift |
 | `src/scene.rs`, `src/fx.rs` | Szenenaufbau, Kamera und Effekte |
 | `src/play.rs`, `src/main.rs`, `src/ui.rs` | Lauf, Menüs und Anzeigen |
-| `src/audio.rs` | Musik und Geräusche |
+| `src/music.rs`, `src/neon.rs` | Musik: je Welt ein eigenes Stück in drei Spuren (Fläche, Lauf, Boss) |
+| `src/synth.rs` | Instrumente, Trommeln, Hall und Tierstimmen |
+| `src/audio.rs` | Geräusche, Bossstimmen und Überblendung |
 
 ### Prüfen
 
 - `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 50 Level durch.
-- `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, `runner-cats --film <Ordner>` die Einzelbilder des Trailers.
+- `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, `runner-cats --listen <Ordner>` schreibt alle Musikstücke und Geräusche als WAV, `runner-cats --film <Ordner>` die Einzelbilder des Trailers.
   Beides rührt den Spielstand nicht an.
 
 ## Fremdes

@@ -1,0 +1,182 @@
+//! Einstellungen, Fortschritt und Ausrüstung unter %APPDATA%\RunnerCats.
+
+use crate::sim::Loadout;
+use crate::track::LEVELS;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use std::{fs, io};
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub music: f32,
+    pub sound: f32,
+    pub fullscreen: bool,
+    pub shadows: bool,
+    pub reflections: bool,
+    pub shake: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Settings {
+        Settings { music: 0.5, sound: 0.7, fullscreen: false, shadows: true, reflections: true, shake: true }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Upgrade {
+    Cats,
+    Power,
+    Rate,
+    Nose,
+    Catnip,
+    Drone,
+}
+
+impl Upgrade {
+    pub const ALL: [Upgrade; 6] = [Upgrade::Cats, Upgrade::Power, Upgrade::Rate, Upgrade::Nose, Upgrade::Catnip, Upgrade::Drone];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Upgrade::Cats => "Startrudel",
+            Upgrade::Power => "Scharfe Krallen",
+            Upgrade::Rate => "Flinke Pfoten",
+            Upgrade::Nose => "Fischnase",
+            Upgrade::Catnip => "Katzenminze",
+            Upgrade::Drone => "Startdrohne",
+        }
+    }
+
+    pub fn effect(self, step: usize) -> String {
+        let s = step as i32;
+        match self {
+            Upgrade::Cats => format!("{} Katzen zu Beginn", 5 + 2 * s),
+            Upgrade::Power => format!("+{} % Schaden", 8 * s),
+            Upgrade::Rate => format!("+{} % Feuerrate", 6 * s),
+            Upgrade::Nose => format!("+{} % Fische", 10 * s),
+            Upgrade::Catnip => format!("+{} % Aufladung und Dauer", 8 * s),
+            Upgrade::Drone => format!("{s} {} zu Beginn", if s == 1 { "Drohne" } else { "Drohnen" }),
+        }
+    }
+
+    pub fn most(self) -> usize {
+        if self == Upgrade::Drone { 2 } else { 15 }
+    }
+
+    pub fn cost(self, step: usize) -> i32 {
+        let (base, growth) = match self {
+            Upgrade::Cats => (30.0, 1.27f32),
+            Upgrade::Power | Upgrade::Rate => (40.0, 1.27),
+            Upgrade::Nose | Upgrade::Catnip => (35.0, 1.3),
+            Upgrade::Drone => (300.0, 3.0),
+        };
+        ((base * growth.powi(step as i32) / 5.0).round() * 5.0) as i32
+    }
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    pub fish: i32,
+    /// Sterne je Level, 0 heißt noch nicht geschafft.
+    pub stars: Vec<u8>,
+    pub upgrades: [usize; 6],
+    /// Beste Strecke im Endlosmodus in Metern.
+    pub best: i32,
+    pub best_kills: u32,
+}
+
+impl Progress {
+    pub fn stars_of(&self, level: usize) -> u8 {
+        self.stars.get(level).copied().unwrap_or(0)
+    }
+
+    /// Erstes noch nicht geschafftes Level.
+    pub fn open_level(&self) -> usize {
+        (0..LEVELS).find(|l| self.stars_of(*l) == 0).unwrap_or(LEVELS - 1)
+    }
+
+    pub fn unlocked(&self, level: usize) -> bool {
+        level == 0 || self.stars_of(level - 1) > 0
+    }
+
+    pub fn complete(&mut self, level: usize, stars: u8) {
+        self.stars.resize(LEVELS, 0);
+        self.stars[level] = self.stars[level].max(stars);
+    }
+
+    pub fn step(&self, upgrade: Upgrade) -> usize {
+        self.upgrades[upgrade as usize].min(upgrade.most())
+    }
+
+    pub fn affordable(&self, upgrade: Upgrade) -> bool {
+        let step = self.step(upgrade);
+        step < upgrade.most() && self.fish >= upgrade.cost(step)
+    }
+
+    pub fn buy(&mut self, upgrade: Upgrade) -> bool {
+        if !self.affordable(upgrade) {
+            return false;
+        }
+        self.fish -= upgrade.cost(self.step(upgrade));
+        self.upgrades[upgrade as usize] += 1;
+        true
+    }
+
+    pub fn loadout(&self) -> Loadout {
+        let s = |u| self.step(u) as f32;
+        Loadout {
+            cats: 5 + 2 * self.step(Upgrade::Cats) as i32,
+            power: 1.0 + 0.08 * s(Upgrade::Power),
+            rate: 1.0 + 0.06 * s(Upgrade::Rate),
+            fish: 1.0 + 0.1 * s(Upgrade::Nose),
+            catnip: 1.0 + 0.08 * s(Upgrade::Catnip),
+            drones: self.step(Upgrade::Drone),
+        }
+    }
+}
+
+pub fn folder() -> PathBuf {
+    let base = std::env::var_os("APPDATA").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    base.join("RunnerCats")
+}
+
+fn load<T: Default + for<'a> Deserialize<'a>>(name: &str) -> T {
+    let path = folder().join(name);
+    let Ok(text) = fs::read_to_string(&path) else { return T::default() };
+    serde_json::from_str(&text).unwrap_or_else(|_| {
+        // Unlesbares beiseitelegen statt beim nächsten Speichern zu überschreiben.
+        let _ = fs::rename(&path, path.with_extension("defekt"));
+        T::default()
+    })
+}
+
+/// Erst vollständig schreiben, dann austauschen: Ein Absturz zerstört keinen Spielstand.
+fn store<T: Serialize>(name: &str, value: &T) {
+    let write = || -> io::Result<()> {
+        fs::create_dir_all(folder())?;
+        let path = folder().join(name);
+        let temporary = path.with_extension("tmp");
+        fs::write(&temporary, serde_json::to_string_pretty(value).map_err(io::Error::other)?)?;
+        fs::rename(&temporary, path)
+    };
+    if let Err(e) = write() {
+        eprintln!("{name} nicht gespeichert: {e}");
+    }
+}
+
+pub fn load_settings() -> Settings {
+    load("settings.json")
+}
+
+pub fn store_settings(settings: &Settings) {
+    store("settings.json", settings);
+}
+
+pub fn load_progress() -> Progress {
+    load("progress.json")
+}
+
+pub fn store_progress(progress: &Progress) {
+    store("progress.json", progress);
+}

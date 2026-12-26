@@ -102,6 +102,16 @@ fn environment(area: Area) -> Environment {
             wet: 0.3,
             ..base
         },
+        Area::Cave => Environment { sun: [0.3,0.42,0.62], sky: [0.2,0.24,0.36], ground: [0.14,0.1,0.2], fog: [0.022,0.03,0.062], fog_start: 14.0, fog_end: 86.0, accent: [0.1,0.75,1.0], accent2: [0.65,0.2,1.0], wet: 0.5, ..base },
+        Area::Clouds => Environment { sun: [1.25,0.78,0.5], sky: [0.3,0.3,0.55], ground: [0.32,0.2,0.32], fog: [0.36,0.2,0.32], fog_start: 30.0, fog_end: 125.0, accent: [1.0,0.62,0.2], accent2: [1.0,0.45,0.7], wet: 0.1, ..base },
+        Area::Sea => Environment { sun: [0.6,1.15,1.1], sky: [0.2,0.5,0.62], ground: [0.12,0.28,0.28], fog: [0.012,0.15,0.21], fog_start: 10.0, fog_end: 82.0, accent: [0.1,0.95,0.85], accent2: [1.0,0.4,0.5], wet: 0.0, ..base },
+        Area::Station => Environment { sun: [1.15,1.15,1.25], sky: [0.24,0.28,0.4], ground: [0.12,0.14,0.2], fog: [0.014,0.018,0.042], fog_start: 40.0, fog_end: 150.0, accent: [0.15,0.7,1.0], accent2: [1.0,0.5,0.1], wet: 0.5, ..base },
+        Area::Lava => Environment { sun: [1.25,0.62,0.32], sky: [0.36,0.2,0.18], ground: [0.55,0.16,0.04], fog: [0.2,0.055,0.018], fog_start: 18.0, fog_end: 118.0, accent: [1.0,0.35,0.05], accent2: [1.0,0.75,0.2], wet: 0.1, ..base },
+        Area::Meadow => Environment { sun: [1.75,1.45,1.0], sky: [0.42,0.56,0.76], ground: [0.22,0.28,0.13], fog: [0.27,0.42,0.58], fog_start: 36.0, fog_end: 140.0, accent: [1.0,0.7,0.25], accent2: [0.5,1.0,0.4], wet: 0.0, ..base },
+        Area::Christmas => Environment { sun: [0.62,0.72,1.1], sky: [0.3,0.34,0.55], ground: [0.24,0.2,0.26], fog: [0.045,0.06,0.13], fog_start: 20.0, fog_end: 112.0, accent: [1.0,0.55,0.15], accent2: [1.0,0.12,0.12], wet: 0.3, ..base },
+        Area::Shelter => Environment { sun: [0.42,0.62,0.5], sky: [0.19,0.27,0.23], ground: [0.09,0.1,0.08], fog: [0.035,0.06,0.045], fog_start: 10.0, fog_end: 80.0, accent: [1.0,0.1,0.05], accent2: [0.5,1.0,0.35], wet: 0.8, ..base },
+        Area::Nightmare => Environment { sun: [0.85,0.45,1.1], sky: [0.33,0.16,0.44], ground: [0.24,0.05,0.2], fog: [0.085,0.016,0.11], fog_start: 14.0, fog_end: 92.0, accent: [0.85,0.15,1.0], accent2: [1.0,0.1,0.3], wet: 0.4, ..base },
+        Area::Graveyard => Environment { sun: [0.62,0.82,0.9], sky: [0.2,0.28,0.32], ground: [0.09,0.12,0.1], fog: [0.04,0.085,0.08], fog_start: 12.0, fog_end: 88.0, accent: [0.3,1.0,0.5], accent2: [1.0,0.5,0.12], wet: 0.3, ..base },
     }
 }
 
@@ -209,6 +219,8 @@ impl View {
                     fx.add(rng, Particle::new(Kind::Smoke, p, [0.4, 0.4, 0.45]).life(0.5).size(0.15, 0.5).power(0.0));
                 }
             }
+            // Am Boss schlägt alles an derselben Stelle ein; wenige Blitze genügen dort.
+            Event::Hit { x, z, .. } if world.boss.as_ref().is_some_and(|b| (b.z - z - 1.4).abs() < 0.1 && (b.x - x).abs() < 1.8) && rng.chance(0.85) => {}
             Event::Hit { x, z, weapon } => {
                 let p = vec3(x, 0.6, z);
                 fx.add(rng, Particle::new(Kind::Glow, p, weapon.color()).life(0.1).size(0.3, 0.5).power(3.0));
@@ -253,11 +265,13 @@ impl View {
                 fx.sparks(rng, vec3(x, 0.8, z), [0.3, 1.0, 0.8], 6, 5.0);
                 fx.add(rng, Particle::new(Kind::Ring, vec3(x, 0.1, z), [0.3, 1.0, 0.8]).life(0.3).size(0.3, 1.3).power(3.0));
             }
-            Event::GateHit { x, z, good } => {
+            // Bei Dauerfeuer genügt jeder dritte Funke, sonst verschwindet das Tor im Licht.
+            Event::GateHit { x, z, good } if rng.chance(0.35) => {
                 let c = if good { GOOD } else { BAD };
                 let y = 0.9 + rng.range(-0.3, 0.6);
-                fx.add(rng, Particle::new(Kind::Glow, vec3(x, y, z - 0.1), c).life(0.12).size(0.25, 0.4).power(4.0));
+                fx.add(rng, Particle::new(Kind::Glow, vec3(x, y, z - 0.1), c).life(0.12).size(0.2, 0.32).power(2.5));
             }
+            Event::GateHit { .. } => {}
             Event::Gate { op, x, z, before, after } => {
                 let color = if !op.good() { BAD } else if matches!(op, Op::Add(_) | Op::Mul(_)) { GOOD } else { GOLD };
                 for i in 0..26 {
@@ -437,10 +451,10 @@ impl View {
                 scene.add_far(mesh, Instance::new(at(Self::put(world, 0.0, 0.0, middle + 5.0))));
             }
         }
-        if let Some(wheel) = set.wheel {
+        if let Some((mesh, spot, turn)) = set.landmark {
             // Wandert langsamer als die Strecke und bleibt so lange am Horizont.
-            let z = -66.0 + (world.dist * 0.05) % 22.0;
-            scene.add_far(wheel, Instance::new(at(vec3(-25.0, 17.5, z)) * lean(self.time * 0.14)));
+            let z = spot.z + (world.dist * 0.05) % 22.0;
+            scene.add_far(mesh, Instance::new(at(vec3(spot.x, spot.y, z)) * lean(self.time * turn)));
         }
         // Licht über dem Rudel und voraus, damit Freund und Feind gut lesbar bleiben
         scene.light(vec3(world.x * 0.8, 4.2, 3.2), 13.0, [0.75, 0.88, 1.0], 1.5);
@@ -456,8 +470,8 @@ impl View {
         let quad = self.models.quad;
         let hash = |i: usize, k: f32| ((i as f32 * 127.1 + k * 311.7).sin() * 43_758.547).fract().abs();
         match world.area {
-            Area::Neon | Area::Harbor => {
-                let n = if world.area == Area::Neon { 260 } else { 120 };
+            Area::Neon | Area::Harbor | Area::Shelter => {
+                let n = if world.area == Area::Harbor { 120 } else { 260 };
                 for i in 0..n {
                     let depth = 34.0;
                     let z = 6.0 - (hash(i, 1.0) * depth - slide).rem_euclid(depth);
@@ -467,23 +481,50 @@ impl View {
                     scene.add_glow(quad, Instance::new(m).tint([0.55, 0.72, 1.0]).glow(0.55).material(STREAK));
                 }
             }
-            Area::Fair | Area::Fortress => {
-                let hot = world.area == Area::Fortress;
-                for i in 0..if hot { 130 } else { 70 } {
+            Area::Sea => {
+                // Luftblasen
+                for i in 0..90 {
                     let depth = 40.0;
                     let z = 6.0 - (hash(i, 1.0) * depth - slide).rem_euclid(depth);
-                    let rise = if hot { 1.6 } else { 0.35 };
+                    let y = (hash(i, 2.0) * 13.0 + t * (1.0 + hash(i, 5.0) * 1.6)).rem_euclid(13.0);
+                    let x = hash(i, 3.0) * 24.0 - 12.0 + (t * 1.6 + i as f32).sin() * 0.3;
+                    let m = at(vec3(x, y, z)) * Mat4::from_mat3(face) * grow(0.06 + 0.14 * hash(i, 6.0));
+                    scene.add_glow(quad, Instance::new(m).tint([0.5, 0.95, 1.0]).glow(0.7).material(RING));
+                }
+            }
+            Area::Fair | Area::Fortress | Area::Cave | Area::Clouds | Area::Station | Area::Lava | Area::Meadow | Area::Christmas | Area::Nightmare | Area::Graveyard => {
+                // Anzahl, Steigen je Sekunde, Größe, Leuchten und Farben der Schwebteilchen
+                let (n, rise, size, power, colors): (usize, f32, f32, f32, [[f32; 3]; 3]) = match world.area {
+                    Area::Fortress => (130, 1.6, 1.0, 5.0, [[1.0, 0.36, 0.08]; 3]),
+                    Area::Lava => (190, 2.2, 1.0, 5.5, [[1.0, 0.36, 0.08], [1.0, 0.55, 0.1], [1.0, 0.2, 0.04]]),
+                    Area::Cave => (60, 0.25, 0.9, 4.0, [[0.2, 0.8, 1.0], [0.7, 0.3, 1.0], [0.3, 1.0, 0.6]]),
+                    Area::Clouds => (70, 0.3, 0.9, 2.6, [[1.0, 0.85, 0.5], [1.0, 1.0, 1.0], [1.0, 0.6, 0.8]]),
+                    Area::Station => (50, 0.1, 0.5, 4.0, [[0.7, 0.85, 1.0]; 3]),
+                    Area::Meadow => (60, 0.2, 0.8, 1.8, [[1.0, 1.0, 0.8], [1.0, 0.9, 0.4], [1.0, 1.0, 1.0]]),
+                    Area::Christmas => (300, -1.7, 0.85, 1.5, [[0.85, 0.92, 1.0]; 3]),
+                    Area::Nightmare => (110, 0.9, 1.1, 4.0, [[0.8, 0.2, 1.0], [1.0, 0.15, 0.35], [0.4, 0.2, 1.0]]),
+                    Area::Graveyard => (45, 0.45, 1.9, 2.4, [[0.3, 1.0, 0.5], [0.4, 1.0, 0.8], [0.7, 1.0, 0.5]]),
+                    _ => (70, 0.35, 1.0, 5.0, [[1.0, 0.75, 0.3], [1.0, 0.3, 0.5], [0.3, 0.8, 1.0]]),
+                };
+                for i in 0..n {
+                    let depth = 40.0;
+                    let z = 6.0 - (hash(i, 1.0) * depth - slide).rem_euclid(depth);
                     let y = (hash(i, 2.0) * 9.0 + t * rise * (0.6 + hash(i, 5.0))).rem_euclid(9.0);
                     let x = hash(i, 3.0) * 24.0 - 12.0 + (t * 0.7 + i as f32).sin() * 0.7;
                     let blink = 0.55 + 0.45 * (t * 3.0 + i as f32 * 1.7).sin();
-                    let c = if hot { [1.0, 0.36, 0.08] } else { [[1.0, 0.75, 0.3], [1.0, 0.3, 0.5], [0.3, 0.8, 1.0]][i % 3] };
-                    let m = at(vec3(x, y, z)) * Mat4::from_mat3(face) * grow(0.055 + 0.04 * hash(i, 6.0));
-                    scene.add_glow(quad, Instance::new(m).tint(c).glow(5.0 * blink).material(GLOW));
+                    let c = colors[i % 3];
+                    let m = at(vec3(x, y, z)) * Mat4::from_mat3(face) * grow((0.055 + 0.04 * hash(i, 6.0)) * size);
+                    scene.add_glow(quad, Instance::new(m).tint(c).glow(power * blink).material(GLOW));
                 }
             }
         }
         // Bodennebel
-        let thick = if world.area == Area::Harbor { 0.4 } else { 0.17 };
+        let thick = match world.area {
+            Area::Harbor | Area::Graveyard => 0.4,
+            Area::Nightmare | Area::Shelter => 0.28,
+            Area::Meadow | Area::Station | Area::Sea => 0.0,
+            _ => 0.17,
+        };
         for i in 0..16 {
             let depth = 60.0;
             let z = 2.0 - (hash(i, 7.0) * depth - slide).rem_euclid(depth);
@@ -572,7 +613,7 @@ impl View {
 
     /// Zeichnet jeden Hund und Boss; `gallop` 0 steht, 1 rennt.
     #[allow(clippy::too_many_arguments)]
-    fn dog(&self, scene: &mut Scene, rig: &DogRig, base: Mat4, phase: f32, gallop: f32, bark: f32, flash: f32, dissolve: f32) {
+    fn dog(&self, scene: &mut Scene, rig: &DogRig, base: Mat4, phase: f32, gallop: f32, bark: f32, flash: f32, dissolve: f32, hat: Option<MeshId>) {
         let paint = |m: Mat4| Instance::new(m).flash(flash).dissolve(dissolve);
         let hop = phase.sin() * 0.13 * gallop;
         let rock = phase.cos() * 0.1 * gallop;
@@ -584,7 +625,11 @@ impl View {
         }
         for (i, (p, yaw)) in rig.heads.iter().enumerate() {
             let own = (phase * 0.35 + i as f32 * 2.1).sin() * 0.08;
-            scene.add(rig.head, paint(trunk * at(*p) * spin(*yaw + own) * tip(-rock * 1.3 + bark * 0.4 + own)));
+            let head = trunk * at(*p) * spin(*yaw + own) * tip(-rock * 1.3 + bark * 0.4 + own);
+            scene.add(rig.head, paint(head));
+            if let Some(hat) = hat {
+                scene.add(hat, paint(head * grow(rig.head_size)));
+            }
         }
         for (i, hip) in rig.hips.iter().enumerate() {
             for s in [-1.0f32, 1.0] {
@@ -597,11 +642,12 @@ impl View {
     }
 
     fn dogs(&self, scene: &mut Scene, world: &World) {
+        let hat = self.models.hats.get(&world.area).copied();
         for d in &world.dogs {
             let rig = &self.models.dogs[&d.breed];
             let turn = PI + (d.vx * 0.12).clamp(-0.5, 0.5);
             let base = at(Self::put(world, d.x, 0.0, d.z)) * spin(turn) * grow(rig.scale * d.size);
-            self.dog(scene, rig, base, d.phase, 0.25 + 0.75 * d.awake, 0.0, d.flash, 0.0);
+            self.dog(scene, rig, base, d.phase, 0.25 + 0.75 * d.awake, 0.0, d.flash, 0.0, hat);
         }
     }
 
@@ -614,9 +660,11 @@ impl View {
         let gallop = if b.dash > 0.0 { 1.3 } else if near { 0.16 } else { 0.4 };
         let phase = b.phase * if b.dash > 0.0 { 3.2 } else { 1.0 };
         let p = Self::put(world, b.x, 0.0, b.z - rush);
+        // Unverwundbar heißt durchscheinend.
+        let veil = smooth(0.0, 0.35, b.veil) * (0.62 + 0.08 * (self.time * 9.0).sin());
         let rise = at(Vec3::Y * (b.act * PI).sin() * 0.4);
         let base = at(p) * rise * spin(PI) * tip((b.act * PI).sin() * 0.16) * grow(rig.scale);
-        self.dog(scene, rig, base, phase, gallop, (b.act * PI).sin(), b.flash * 0.1, 0.0);
+        self.dog(scene, rig, base, phase, gallop, (b.act * PI).sin(), b.flash * 0.1, veil, rig.hat);
         scene.light(p + vec3(0.0, 3.6, 4.0), 11.0, [1.0, 0.5, 0.3], 1.7);
         if b.health < b.full * 0.45 {
             // Angeschlagen: Funken und Glut
@@ -628,16 +676,6 @@ impl View {
                 scene.add_blend(2, self.models.quad, Instance::new(m).tint([0.2, 0.15, 0.15]).alpha(0.5 * (1.0 - t)).flash(i as f32 * 0.17).material(SMOKE));
                 let m = at(q) * Mat4::from_mat3(Mat3::from_cols(right, up, Vec3::Z)) * grow(0.22 * (1.0 - t));
                 scene.add_glow(self.models.quad, Instance::new(m).tint([1.0, 0.4, 0.1]).glow(4.0).material(GLOW));
-            }
-        }
-    }
-
-    fn sign(&self, scene: &mut Scene, text: &str, at_: Vec3, size: f32, color: [f32; 3], power: f32) {
-        let n = text.chars().count() as f32;
-        for (i, c) in text.chars().enumerate() {
-            if let Some(mesh) = self.models.signs.get(&c) {
-                let x = (i as f32 - (n - 1.0) / 2.0) * 0.86 * size;
-                scene.add_far(*mesh, Instance::new(at(at_ + vec3(x, 0.0, 0.0)) * grow(size)).tint(color).glow(power));
             }
         }
     }
@@ -682,22 +720,10 @@ impl View {
                     continue;
                 }
                 let panel = at(p + Vec3::Y * 1.75) * Mat4::from_scale(vec3(1.95, 1.52, 1.0));
-                scene.add_glow(m.panel, Instance::new(panel).tint(color).flash(pulse * 0.4).material(HOLO));
+                scene.add_glow(m.panel, Instance::new(panel).tint(color).flash(pulse * 0.12).material(HOLO));
                 if p.z > -34.0 {
                     scene.light(p + vec3(0.0, 1.6, 1.0), 6.5, color, 0.85);
                 }
-                let size = 1.0 + pulse * 0.08;
-                let q = p + vec3(0.0, 1.18, 0.12);
-                let text = match op {
-                    Op::Add(v) if v.round() >= 0.0 => format!("+{}", v.round() as i32),
-                    Op::Add(v) => format!("-{}", -v.round() as i32),
-                    Op::Mul(n) => format!("×{n}"),
-                    Op::Div(n) => format!("÷{n}"),
-                    _ => String::new(),
-                };
-                let bright = color.map(|c: f32| 0.35 + 0.65 * c);
-                let squeeze = if text.chars().count() > 4 { 0.8 } else { 1.0 };
-                self.sign(scene, &text, q, size * squeeze, bright, pulse * 2.0);
                 let e = p + vec3(0.0, 1.8, 0.15);
                 match op {
                     Op::Weapon(w) => self.emblem(scene, Prize::Weapon(*w), e, 0.95),
@@ -728,6 +754,14 @@ impl View {
                     let zone = at(p + Vec3::Y * 0.03) * grow(1.12);
                     scene.add_glow(m.flat, Instance::new(zone).tint([1.0, 0.1, 0.06]).glow(1.3).material(RING));
                     scene.light(p + Vec3::Y, 4.5, [1.0, 0.15, 0.08], 1.4);
+                }
+                HazardKind::Roller => {
+                    let ball = at(p + Vec3::Y * (sim::ROLLER + (h.angle * 1.7).sin().abs() * 0.12)) * tip(h.angle) * grow(sim::ROLLER);
+                    scene.add(m.rollers[&world.area], Instance::new(ball));
+                    // Warnpfeil auf der Bahn, die es nimmt
+                    let track = at(p + vec3(0.0, 0.03, 4.0)) * Mat4::from_scale(vec3(0.9, 1.0, 4.0));
+                    scene.add_glow(m.flat, Instance::new(track).tint([1.0, 0.14, 0.06]).glow(0.8).material(STREAK));
+                    scene.light(p + vec3(0.0, 2.2, 1.0), 5.0, [1.0, 0.4, 0.2], 1.2);
                 }
                 HazardKind::Saw => {
                     scene.add(m.saw_post, Instance::new(at(p)));
@@ -813,7 +847,7 @@ impl View {
             match t.figure {
                 Figure::Dog(breed, size) => {
                     let rig = &self.models.dogs[&breed];
-                    self.dog(scene, rig, base * spin(PI) * grow(rig.scale * size), t.age * 14.0, 0.8, 0.5, (0.25 - k).max(0.0), gone.max(0.02));
+                    self.dog(scene, rig, base * spin(PI) * grow(rig.scale * size), t.age * 14.0, 0.8, 0.5, (0.25 - k).max(0.0), gone.max(0.02), self.models.hats.get(&world.area).copied());
                 }
                 Figure::Cat(coat) => {
                     let pose = CatPose { stride: 0.8, phase: t.age * 16.0, kick: 0.0, cheer: 0.0, gun: None, dissolve: gone.max(0.02), glow: 0.5 };

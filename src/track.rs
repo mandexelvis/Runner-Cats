@@ -5,21 +5,65 @@
 
 use crate::util::Rng;
 
-pub const LEVELS: usize = 20;
-pub const PER_AREA: usize = 5;
+pub const LEVELS: usize = 50;
 /// Halbe Fahrbahnbreite.
 pub const HALF: f32 = 4.6;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Area {
     Neon,
     Harbor,
     Fair,
     Fortress,
+    Cave,
+    Clouds,
+    Sea,
+    Station,
+    Lava,
+    Meadow,
+    Christmas,
+    Shelter,
+    Nightmare,
+    Graveyard,
 }
 
 impl Area {
-    pub const ALL: [Area; 4] = [Area::Neon, Area::Harbor, Area::Fair, Area::Fortress];
+    pub const ALL: [Area; 14] = [
+        Area::Neon,
+        Area::Harbor,
+        Area::Fair,
+        Area::Fortress,
+        Area::Cave,
+        Area::Clouds,
+        Area::Sea,
+        Area::Station,
+        Area::Lava,
+        Area::Meadow,
+        Area::Christmas,
+        Area::Shelter,
+        Area::Nightmare,
+        Area::Graveyard,
+    ];
+
+    /// Die vier Stadtwelten haben fünf Level, alle weiteren drei.
+    pub fn levels(self) -> usize {
+        if (self as usize) < 4 { 5 } else { 3 }
+    }
+
+    /// Nummer des ersten Levels dieser Welt.
+    pub fn first_level(self) -> usize {
+        Area::ALL[..self as usize].iter().map(|a| a.levels()).sum()
+    }
+
+    /// Ab der Höhle rollt den Katzen etwas entgegen.
+    fn has_rollers(self) -> bool {
+        self as usize >= Area::Cave as usize
+    }
+
+    /// Die Welt `steps` Stationen weiter, am Ende wieder von vorn.
+    pub fn ahead(self, steps: usize) -> Area {
+        Area::ALL[(self as usize + steps) % Area::ALL.len()]
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -27,6 +71,16 @@ impl Area {
             Area::Harbor => "Nebelhafen",
             Area::Fair => "Rummelplatz",
             Area::Fortress => "Zwingerfestung",
+            Area::Cave => "Tropfsteinhöhle",
+            Area::Clouds => "In den Wolken",
+            Area::Sea => "Unter Wasser",
+            Area::Station => "Weltraumstation",
+            Area::Lava => "Lavaplanet",
+            Area::Meadow => "Idyllische Wiese",
+            Area::Christmas => "Weihnachtsmarkt",
+            Area::Shelter => "Horror-Tierheim",
+            Area::Nightmare => "Albtraum",
+            Area::Graveyard => "Friedhof",
         }
     }
 
@@ -36,6 +90,16 @@ impl Area {
             Area::Harbor => BossKind::Robot,
             Area::Fair => BossKind::Poodle,
             Area::Fortress => BossKind::Cerberus,
+            Area::Cave => BossKind::Miner,
+            Area::Clouds => BossKind::Thunder,
+            Area::Sea => BossKind::Admiral,
+            Area::Station => BossKind::Sputnik,
+            Area::Lava => BossKind::Magma,
+            Area::Meadow => BossKind::Dachshund,
+            Area::Christmas => BossKind::Santa,
+            Area::Shelter => BossKind::Doctor,
+            Area::Nightmare => BossKind::Nightmare,
+            Area::Graveyard => BossKind::Baron,
         }
     }
 }
@@ -196,6 +260,16 @@ pub enum BossKind {
     Robot,
     Poodle,
     Cerberus,
+    Miner,
+    Thunder,
+    Admiral,
+    Sputnik,
+    Magma,
+    Dachshund,
+    Santa,
+    Doctor,
+    Nightmare,
+    Baron,
 }
 
 impl BossKind {
@@ -206,6 +280,16 @@ impl BossKind {
             BossKind::Robot => "K-9000",
             BossKind::Poodle => "Madame Pudel",
             BossKind::Cerberus => "Zerberus",
+            BossKind::Miner => "Grubenhund Gustav",
+            BossKind::Thunder => "Donnerdogge",
+            BossKind::Admiral => "Admiral Seehund",
+            BossKind::Sputnik => "Kommandant Sputnik",
+            BossKind::Magma => "Magmastiff",
+            BossKind::Dachshund => "Waldi der Endlose",
+            BossKind::Santa => "Knecht Wuffrecht",
+            BossKind::Doctor => "Doktor Maulkorb",
+            BossKind::Nightmare => "Nachtmops",
+            BossKind::Baron => "Baron Knochen",
         }
     }
 }
@@ -227,6 +311,8 @@ pub enum What {
     Crate { x: f32, health: f32, prize: Prize },
     Vacuum { x: f32, speed: f32 },
     Saw { x: f32, spin: f32 },
+    /// Rollt dem Rudel entgegen: Felsbrocken, Schneebälle, Kürbisse.
+    Roller { x: f32, speed: f32 },
     Fish { x: f32, sway: f32, n: usize },
     Boss { kind: BossKind, health: f32 },
     /// Nur im Endlosmodus: Hier beginnt die nächste Welt.
@@ -250,6 +336,7 @@ pub struct Generator {
     drones: f32,
     weapon: Weapon,
     level: usize,
+    area: Area,
     difficulty: f32,
     segment: usize,
     last_kind: usize,
@@ -258,18 +345,21 @@ pub struct Generator {
 const SEGMENT: f32 = 40.0;
 
 impl Generator {
-    pub fn new(level: usize, seed: u64) -> Generator {
+    pub fn new(level: usize, area: Area, seed: u64) -> Generator {
         let l = level as f32;
+        // Nach der Stadt steigt die Härte flacher, denn die Ausrüstung ist bald ausgereizt.
+        let hard = l.min(20.0) + (l - 20.0).max(0.0) * 0.4;
         Generator {
             rng: Rng(seed),
             z: 26.0,
             par: 5.0 + l * 0.6,
-            strength: 1.0 + l * 0.045,
+            strength: 1.0 + hard * 0.045,
             boost: 1.0,
             drones: 0.0,
             weapon: Weapon::Yarn,
             level,
-            difficulty: 0.6 + l * 0.026,
+            area,
+            difficulty: 0.6 + hard * 0.026,
             segment: 0,
             last_kind: 9,
         }
@@ -363,7 +453,7 @@ impl Generator {
 
     fn encounter(&mut self, out: &mut Vec<Event>) {
         let z = self.z + 20.0;
-        let mut kind = self.rng.below(if self.level == 0 && self.segment < 3 { 3 } else { 7 });
+        let mut kind = self.rng.below(if self.level == 0 && self.segment < 3 { 3 } else if self.area.has_rollers() { 8 } else { 7 });
         if kind == self.last_kind {
             kind = 0;
         }
@@ -397,6 +487,14 @@ impl Generator {
                 self.pack(out, z + 7.0, 0.5, -side * 2.0, 1.8);
                 self.par *= 0.96;
             }
+            7 => {
+                let speed = self.rng.range(4.0, 5.5);
+                for (i, s) in [side, -side, side].into_iter().enumerate() {
+                    out.push(Event { z: z + i as f32 * 9.0, what: What::Roller { x: s * 2.5, speed } });
+                }
+                self.pack(out, z + 6.0, 0.55, 0.0, 3.0);
+                self.par *= 0.95;
+            }
             _ => {
                 self.crate_at(out, z - 5.0, side * 2.4);
                 self.crate_at(out, z - 5.0, -side * 2.4);
@@ -417,21 +515,27 @@ impl Generator {
     pub fn boss(&mut self, out: &mut Vec<Event>, kind: BossKind) {
         self.gates(out);
         self.z += 34.0;
-        let seconds = if kind == BossKind::Alpha { 9.0 } else { 17.0 };
+        let seconds = match kind {
+            BossKind::Alpha => 9.0,
+            // Seine Sturmläufe kosten schon genug Katzen.
+            BossKind::Dachshund => 9.0,
+            _ if self.level >= 20 => 13.0,
+            _ => 17.0,
+        };
         out.push(Event { z: self.z, what: What::Boss { kind, health: self.power() * seconds * (self.difficulty + 0.1) } });
         self.z += 36.0;
     }
 
     /// Endlosmodus: acht Abschnitte, ein Boss, dann die nächste Welt.
-    pub fn endless_round(&mut self, round: usize) -> Vec<Event> {
+    pub fn endless_round(&mut self) -> Vec<Event> {
         let mut out = Vec::new();
         for _ in 0..8 {
             self.segment(&mut out);
             self.difficulty += 0.022;
         }
-        let area = Area::ALL[round % 4];
-        self.boss(&mut out, area.boss());
-        out.push(Event { z: self.z - 14.0, what: What::Travel(Area::ALL[(round + 1) % 4]) });
+        self.boss(&mut out, self.area.boss());
+        self.area = self.area.ahead(1);
+        out.push(Event { z: self.z - 14.0, what: What::Travel(self.area) });
         self.level += 2;
         out.sort_by(|a, b| a.z.total_cmp(&b.z));
         out
@@ -439,21 +543,39 @@ impl Generator {
 }
 
 pub fn area_of(level: usize) -> Area {
-    Area::ALL[(level / PER_AREA).min(3)]
+    Area::ALL.into_iter().rfind(|a| a.first_level() <= level).unwrap_or(Area::Neon)
 }
 
 pub fn boss_of(level: usize) -> BossKind {
-    if level % PER_AREA == PER_AREA - 1 { area_of(level).boss() } else { BossKind::Alpha }
+    let area = area_of(level);
+    if level + 1 == area.first_level() + area.levels() { area.boss() } else { BossKind::Alpha }
 }
 
 /// Fester Bauplan eines Levels: gleiche Nummer, gleiche Strecke.
 pub fn level_events(level: usize) -> Vec<Event> {
-    let mut generator = Generator::new(level, 0xCA75 + level as u64 * 7919);
+    let mut generator = Generator::new(level, area_of(level), 0xCA75 + level as u64 * 7919);
     let mut out = Vec::new();
-    for _ in 0..6 + level / 4 {
+    for _ in 0..(6 + level / 4).min(12) {
         generator.segment(&mut out);
     }
     generator.boss(&mut out, boss_of(level));
     out.sort_by(|a, b| a.z.total_cmp(&b.z));
     out
+}
+
+/// Im Advent und bis Dreikönig beginnt der Endloslauf auf dem Weihnachtsmarkt.
+pub fn endless_start(unix_seconds: f64) -> Area {
+    let (month, day) = month_and_day((unix_seconds / 86_400.0).floor() as i64);
+    if month == 12 || (month == 1 && day <= 6) { Area::Christmas } else { Area::Neon }
+}
+
+/// Monat und Tag aus den Tagen seit dem 1. 1. 1970; das Rechenjahr beginnt im März.
+pub fn month_and_day(days: i64) -> (i64, i64) {
+    let z = days + 719_468;
+    let of_era = z.rem_euclid(146_097);
+    let year = (of_era - of_era / 1460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let shifted = (5 * of_year + 2) / 153;
+    let day = of_year - (153 * shifted + 2) / 5 + 1;
+    (if shifted < 10 { shifted + 3 } else { shifted - 9 }, day)
 }

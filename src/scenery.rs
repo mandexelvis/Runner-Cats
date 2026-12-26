@@ -6,6 +6,7 @@ use crate::mesh::*;
 use crate::models::around;
 use crate::track::Area;
 use crate::util::Rng;
+use crate::worlds;
 use macroquad::math::{Mat4, Vec3, vec3};
 use std::f32::consts::PI;
 
@@ -29,7 +30,8 @@ pub struct Scenery {
     pub blocks: Vec<Block>,
     /// Bögen und Ketten quer über die Strecke.
     pub arches: Vec<MeshId>,
-    pub wheel: Option<MeshId>,
+    /// Wahrzeichen am Horizont mit Standort und Drehung je Sekunde.
+    pub landmark: Option<(MeshId, Vec3, f32)>,
 }
 
 const LOOK: [u32; 6] = [0xffc070, 0xffd9a0, 0x70c8ff, 0xff70c0, 0xffb060, 0x90ffd0];
@@ -70,7 +72,7 @@ fn street_lamp(b: &mut Builder, at: Vec3, color: u32, lamps: &mut Vec<Lamp>) {
     lamps.push(Lamp { pos: at + vec3(-1.35, 4.9, 0.0), color: [c[0], c[1] * c[1], c[2] * c[2]], radius: 10.0 });
 }
 
-fn sign_mesh(r: &mut Renderer, text: &str, size: f32, color: u32) -> MeshId {
+pub fn sign_mesh(r: &mut Renderer, text: &str, size: f32, color: u32) -> MeshId {
     let mut b = Builder::new();
     let tall = text.chars().count() as f32 * size * 2.05 + size * 0.5;
     b.cuboid(vec3(-size * 0.85, -tall, -0.16), vec3(size * 0.85, size * 0.25, -0.08), hex(0x12141d));
@@ -428,6 +430,7 @@ fn arches(r: &mut Renderer, area: Area) -> Vec<MeshId> {
                     b.ball(vec3(s * 0.8, 13.6, 0.72), vec3(0.42, 0.2, 0.1), lamp(0xff3a10, 3.0));
                 }
             }
+            _ => worlds::arch(&mut b, area, k),
         }
         list.push(r.add_mesh(&b.finish()));
     }
@@ -470,8 +473,14 @@ impl Scenery {
                 Area::Harbor => harbor(r, &mut rng, k),
                 Area::Fair => fair(r, &mut rng, k),
                 Area::Fortress => fortress(r, &mut rng, k),
+                _ => worlds::block(r, area, &mut rng, k),
             })
             .collect();
-        Scenery { blocks, arches: arches(r, area), wheel: (area == Area::Fair).then(|| wheel(r)) }
+        let landmark = if area == Area::Fair {
+            Some((wheel(r), vec3(-25.0, 17.5, -66.0), 0.14))
+        } else {
+            worlds::landmark(area).map(|(b, at, turn)| (r.add_mesh(&b.finish()), at, turn))
+        };
+        Scenery { blocks, arches: arches(r, area), landmark }
     }
 }

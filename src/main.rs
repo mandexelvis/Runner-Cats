@@ -7,6 +7,7 @@ mod gfx;
 mod glyphs;
 mod mesh;
 mod models;
+mod outfits;
 mod play;
 mod save;
 mod scene;
@@ -20,13 +21,14 @@ mod tests;
 mod track;
 mod ui;
 mod util;
+mod worlds;
 
 use audio::{Audio, Cue, Mood};
 use macroquad::prelude::*;
 use play::{Exit, Play};
 use save::{Progress, Settings, Upgrade};
 use sim::{Loadout, State, World};
-use track::{Area, LEVELS, PER_AREA};
+use track::{Area, LEVELS};
 use ui::{CYAN, DIM, GOLD, GREEN, NIGHT, PALE, PINK, RED, Ui, fade};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -67,10 +69,14 @@ fn conf() -> Conf {
     }
 }
 
+fn endless_area() -> Area {
+    track::endless_start(miniquad::date::now())
+}
+
 fn demo() -> Box<World> {
     let seed = (miniquad::date::now() * 10.0) as u64;
     let loadout = Loadout { cats: 26, power: 1.6, rate: 1.1, ..Loadout::basic() };
-    Box::new(World::new(None, loadout, seed))
+    Box::new(World::endless(endless_area(), loadout, seed))
 }
 
 impl Game {
@@ -88,7 +94,9 @@ impl Game {
     pub fn start(&mut self, level: Option<usize>) {
         let seed = (miniquad::date::now() * 1000.0) as u64;
         self.view.reset();
-        self.mode = Mode::Play(Box::new(Play::new(World::new(level, self.progress.loadout(), seed))));
+        let loadout = self.progress.loadout();
+        let world = if level.is_some() { World::new(level, loadout, seed) } else { World::endless(endless_area(), loadout, seed) };
+        self.mode = Mode::Play(Box::new(Play::new(world)));
         self.ui.rewind();
     }
 
@@ -200,23 +208,24 @@ impl Game {
             Page::Levels => {
                 self.heading("LEVELAUSWAHL", CYAN);
                 for (a, area) in Area::ALL.into_iter().enumerate() {
-                    let y = 190.0 + a as f32 * 142.0;
-                    let left = w / 2.0 - 560.0;
-                    let color = [PINK, CYAN, GOLD, RED][a];
+                    // Zwei Spalten, von oben nach unten gefüllt
+                    let y = 166.0 + (a % 7) as f32 * 86.0;
+                    let left = w / 2.0 - 588.0 + (a / 7) as f32 * 594.0;
+                    let color = [PINK, CYAN, GOLD, RED, GREEN][a % 5];
                     let ui = &mut self.ui;
-                    ui.panel(Rect::new(left, y, 1120.0, 124.0), color);
-                    ui.text(area.name(), left + 28.0, y + 56.0, 32.0, color);
-                    ui.text(&format!("Boss: {}", area.boss().name()), left + 28.0, y + 88.0, 19.0, DIM);
-                    for i in 0..PER_AREA {
-                        let level = a * PER_AREA + i;
-                        let r = Rect::new(left + 400.0 + i as f32 * 142.0, y + 20.0, 116.0, 58.0);
+                    ui.panel(Rect::new(left, y, 582.0, 78.0), color);
+                    ui.text(area.name(), left + 18.0, y + 36.0, 23.0, color);
+                    ui.text(area.boss().name(), left + 18.0, y + 60.0, 15.0, DIM);
+                    for i in 0..area.levels() {
+                        let level = area.first_level() + i;
+                        let r = Rect::new(left + 246.0 + i as f32 * 66.0, y + 9.0, 56.0, 42.0);
                         let on = self.progress.unlocked(level);
                         if ui.button(r, &format!("{}", level + 1), color, on) {
                             start = Some(Some(level));
                         }
                         let stars = self.progress.stars_of(level);
                         for s in 0..3 {
-                            ui.star(r.x + 34.0 + s as f32 * 24.0, y + 98.0, 10.0, if s < stars { GOLD } else { fade(DIM, 0.3) });
+                            ui.star(r.x + 11.0 + s as f32 * 17.0, y + 64.0, 7.0, if s < stars { GOLD } else { fade(DIM, 0.3) });
                         }
                     }
                 }
@@ -285,9 +294,9 @@ impl Game {
                 self.ui.panel(Rect::new(left - 40.0, 180.0, 1120.0, 560.0), CYAN);
                 let lines = [
                     ("Steuern", "Maus oder A und D. Dein Rudel schießt von allein."),
-                    ("Tore", "Blau hilft, Rot schadet, Gold verbessert Waffen. Schüsse erhöhen die Zahl."),
+                    ("Tore", "Blau hilft, Rot schadet, Gold rüstet auf. Schüsse gehen durch, Zahlen wachsen."),
                     ("Kisten", "Zerschießen bringt den Inhalt. Dagegenlaufen kostet Katzen."),
-                    ("Gefahren", "Weiche Staubsaugern und Sägen aus. Nichts hält sie auf."),
+                    ("Gefahren", "Weiche Staubsaugern, Sägen und Rollendem aus. Nichts hält sie auf."),
                     ("Hunde", "Jeder Hund, der durchkommt, kostet Katzen. Bulldoggen gleich mehrere."),
                     ("Katzenminze", "Ist die grüne Leiste voll: Leertaste oder rechte Maustaste."),
                     ("Bosse", "Rote Flächen zeigen den nächsten Einschlag. Schnell raus da!"),
@@ -340,6 +349,11 @@ async fn main() {
         let _ = std::fs::write(save::folder().join("crash.txt"), info.to_string());
     }));
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a == "--film") {
+        let mut game = Game::new(Settings { music: 0.0, sound: 0.0, ..Default::default() }, Progress::default(), false);
+        shots::film(&mut game, args.get(2).map_or("film", |s| s)).await;
+        return;
+    }
     if args.get(1).is_some_and(|a| a == "--shots") {
         let mut game = Game::new(Settings { music: 0.0, sound: 0.0, ..Default::default() }, Progress::default(), false);
         shots::run(&mut game, args.get(2).map_or("shots", |s| s), args.get(3).map(|s| s.as_str())).await;

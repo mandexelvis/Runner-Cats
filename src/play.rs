@@ -189,6 +189,20 @@ impl Play {
         }
         for g in w.gates.iter().filter(|g| g.z > w.dist + 1.0 && g.z < w.dist + 40.0) {
             for (i, op) in g.ops.iter().enumerate() {
+                let x = if i == 0 { -2.3 } else { 2.3 };
+                let number = match op {
+                    Op::Add(v) if v.round() >= 0.0 => format!("+{}", v.round() as i32),
+                    Op::Add(v) => format!("-{}", -v.round() as i32),
+                    Op::Mul(n) => format!("×{n}"),
+                    Op::Div(n) => format!("÷{n}"),
+                    _ => String::new(),
+                };
+                if let Some(p) = spot(vec3(x, 1.75, g.z)).filter(|_| !number.is_empty()) {
+                    // Über allem Mündungsfeuer gezeichnet, damit die Zahl lesbar bleibt
+                    let s = (1500.0 / (g.z - w.dist + 9.0)).clamp(20.0, 110.0) * (1.0 + g.pulse[i] * 0.06);
+                    let color = if op.good() { PALE } else { Color::new(1.0, 0.72, 0.68, 1.0) };
+                    ui.outlined(&number, p.x, p.y + s * 0.35, s, color);
+                }
                 let name = match op {
                     Op::Weapon(k) => k.name().to_string(),
                     Op::Drone => "Drohne".into(),
@@ -197,7 +211,7 @@ impl Play {
                     Op::Shield(n) => format!("Schild +{n}"),
                     _ => continue,
                 };
-                if let Some(p) = spot(vec3(if i == 0 { -2.3 } else { 2.3 }, 0.55, g.z)) {
+                if let Some(p) = spot(vec3(x, 0.55, g.z)) {
                     let far = g.z - w.dist;
                     ui.outlined(&name, p.x, p.y, (430.0 / (far + 9.0)).clamp(11.0, 30.0), GOLD);
                 }
@@ -352,7 +366,7 @@ impl Play {
         }
         let last = w.level == Some(LEVELS - 1);
         if s.won && last {
-            ui.centered("Zerberus ist besiegt. Die Stadt gehört wieder den Katzen!", middle, 624.0, 28.0, GOLD);
+            ui.centered("Baron Knochen ist besiegt. Alle Welten gehören wieder den Katzen!", middle, 624.0, 28.0, GOLD);
         }
         let r = |i: usize| Rect::new(middle - 420.0 + i as f32 * 285.0, 650.0, 260.0, 66.0);
         if s.won && !last {

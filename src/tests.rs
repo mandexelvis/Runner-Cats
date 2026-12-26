@@ -53,7 +53,7 @@ fn campaign_can_be_won() {
         total += tries;
     }
     println!("{total} Versuche, Ausrüstung {:?}", progress.upgrades);
-    assert!(total <= 60, "Der Feldzug ist zu zäh: {total} Versuche");
+    assert!(total <= 125, "Der Feldzug ist zu zäh: {total} Versuche");
 }
 
 #[test]
@@ -102,6 +102,79 @@ fn gates_do_what_they_say() {
         world.step(&Input { goal: 2.0, rage: false }, 1.0 / 60.0);
     }
     assert_eq!(world.count, 1, "ein Tor allein beendet den Lauf nicht");
+}
+
+#[test]
+fn shots_fly_through_every_gate() {
+    let gates = [
+        Op::Add(5.0),
+        Op::Add(-5.0),
+        Op::Mul(2),
+        Op::Div(2),
+        Op::Weapon(Weapon::Laser),
+        Op::Drone,
+        Op::Rate,
+        Op::Power,
+        Op::Shield(5),
+    ];
+    for op in gates {
+        let mut world = World::new(Some(0), Loadout::basic(), 1);
+        world.gates.push(GatePair::fixed(14.0, [op, op]));
+        world.place(What::Crate { x: 0.0, health: 1.0e6, prize: Prize::Drone }, 18.0);
+        while world.dist < 9.0 {
+            world.step(&Input::default(), 1.0 / 60.0);
+        }
+        assert!(world.crates[0].health < 1.0e6 - 5.0, "{op:?} hält Schüsse auf");
+    }
+}
+
+#[test]
+fn number_gates_still_grow_when_shot() {
+    let mut world = World::new(Some(0), Loadout::basic(), 1);
+    world.gates.push(GatePair::fixed(14.0, [Op::Add(5.0), Op::Add(5.0)]));
+    world.gates[0].gain = 1.0;
+    while world.dist < 9.0 {
+        world.step(&Input::default(), 1.0 / 60.0);
+    }
+    let sum: f32 = world.gates[0].ops.iter().map(|o| if let Op::Add(v) = o { *v } else { 0.0 }).sum();
+    assert!(sum > 15.0, "nur {sum}");
+}
+
+#[test]
+fn areas_cover_all_levels() {
+    assert_eq!(Area::ALL.iter().map(|a| a.levels()).sum::<usize>(), LEVELS);
+    for (i, area) in Area::ALL.into_iter().enumerate() {
+        assert_eq!(area as usize, i);
+        let last = area.first_level() + area.levels() - 1;
+        assert_eq!((area_of(area.first_level()), area_of(last)), (area, area));
+        assert_eq!(boss_of(last), area.boss());
+        assert_eq!(Area::ALL.iter().filter(|a| a.boss() == area.boss()).count(), 1);
+    }
+}
+
+#[test]
+fn veiled_boss_takes_no_damage() {
+    let mut world = World::new(Some(LEVELS - 1), Loadout { cats: 40, ..Loadout::basic() }, 1);
+    world.place(What::Boss { kind: BossKind::Baron, health: 1.0e6 }, 15.0);
+    for veil in [9.0, 0.0] {
+        let boss = world.boss.as_mut().unwrap();
+        (boss.veil, boss.health) = (veil, 1.0e6);
+        world.shots.clear();
+        for _ in 0..90 {
+            world.step(&Input::default(), 1.0 / 60.0);
+            world.add_cats(5);
+        }
+        assert_eq!(world.boss.as_ref().unwrap().health == 1.0e6, veil > 0.0);
+    }
+}
+
+#[test]
+fn christmas_opens_the_endless_run() {
+    assert_eq!(month_and_day(0), (1, 1));
+    assert_eq!(month_and_day(19_782), (2, 29)); // 29. 2. 2024
+    let day = |d: i64| endless_start(d as f64 * 86_400.0);
+    // 30. 11. und 1. 12. 2026, 6. und 7. 1. 2027
+    assert_eq!([day(20_787), day(20_788), day(20_824), day(20_825)], [Area::Neon, Area::Christmas, Area::Christmas, Area::Neon]);
 }
 
 #[test]

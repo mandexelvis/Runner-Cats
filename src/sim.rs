@@ -97,6 +97,7 @@ pub struct Crate {
 pub enum HazardKind {
     Vacuum,
     Saw,
+    Roller,
 }
 
 pub struct Hazard {
@@ -109,6 +110,7 @@ pub struct Hazard {
 
 /// Halbe Länge des Sägebalkens.
 pub const SAW: f32 = 1.7;
+pub const ROLLER: f32 = 0.95;
 
 pub struct Fish {
     pub x: f32,
@@ -142,6 +144,8 @@ pub struct Boss {
     pub phase: f32,
     /// 0 bis 1: Vorstoß zum Rudel und zurück.
     pub dash: f32,
+    /// Restzeit, in der er durchscheinend und unverwundbar ist.
+    pub veil: f32,
     /// Klingt nach einem Wurf oder Ruf ab.
     pub act: f32,
     goal: f32,
@@ -237,12 +241,21 @@ fn slot(i: usize) -> (f32, f32) {
 
 impl World {
     pub fn new(level: Option<usize>, loadout: Loadout, seed: u64) -> World {
+        World::starting(level, level.map_or(Area::Neon, area_of), loadout, seed)
+    }
+
+    /// Endlosmodus ab einer bestimmten Welt.
+    pub fn endless(area: Area, loadout: Loadout, seed: u64) -> World {
+        World::starting(None, area, loadout, seed)
+    }
+
+    fn starting(level: Option<usize>, area: Area, loadout: Loadout, seed: u64) -> World {
         let mut generator = None;
         let track = match level {
             Some(l) => level_events(l),
             None => {
-                let mut g = Generator::new(0, seed);
-                let first = g.endless_round(0);
+                let mut g = Generator::new(0, area, seed);
+                let first = g.endless_round();
                 generator = Some(g);
                 first
             }
@@ -250,7 +263,7 @@ impl World {
         let length = track.iter().find(|e| matches!(e.what, What::Boss { .. })).map_or(400.0, |e| e.z);
         let mut world = World {
             level,
-            area: level.map_or(Area::Neon, area_of),
+            area,
             time: 0.0,
             dist: 0.0,
             length,
@@ -446,6 +459,7 @@ impl World {
             What::Crate { x, health, prize } => self.crates.push(Crate { x, z, health, full: health, prize, flash: 0.0, wait: 0.0 }),
             What::Vacuum { x, speed } => self.hazards.push(Hazard { kind: HazardKind::Vacuum, x, z, speed: -speed * x.signum(), angle: 0.0 }),
             What::Saw { x, spin } => self.hazards.push(Hazard { kind: HazardKind::Saw, x, z, speed: spin, angle: 0.0 }),
+            What::Roller { x, speed } => self.hazards.push(Hazard { kind: HazardKind::Roller, x, z, speed, angle: 0.0 }),
             What::Fish { x, sway, n } => {
                 for i in 0..n {
                     let x = (x + (i as f32 * 0.5).sin() * sway * 1.6).clamp(-HALF + 0.6, HALF - 0.6);
@@ -453,7 +467,7 @@ impl World {
                 }
             }
             What::Boss { kind, health } => {
-                self.boss = Some(Boss { kind, x: 0.0, z, health, full: health, flash: 0.0, phase: 0.0, dash: 0.0, act: 0.0, goal: 0.0, wait: 2.2, turn: 0 });
+                self.boss = Some(Boss { kind, x: 0.0, z, health, full: health, flash: 0.0, phase: 0.0, dash: 0.0, veil: 0.0, act: 0.0, goal: 0.0, wait: 2.2, turn: 0 });
                 self.events.push(Event::BossSeen(kind));
             }
             What::Travel(area) => {
@@ -606,7 +620,7 @@ impl World {
             if s.left <= 0.0 || s.x.abs() > HALF + 0.4 {
                 return false;
             }
-            // Zahlentore schlucken Schüsse und wachsen daran.
+            // Schüsse fliegen durch jedes Tor; Zahlentore wachsen dabei.
             for gate in &mut self.gates {
                 if from < gate.z && s.z >= gate.z && gate.z > self.dist {
                     let side = usize::from(s.x > 0.0);
@@ -614,7 +628,6 @@ impl World {
                         *v = (*v + gate.gain * s.damage).min(gate.limit);
                         gate.pulse[side] = 1.0;
                         self.events.push(Event::GateHit { x: s.x, z: gate.z, good: *v >= 0.0 });
-                        return false;
                     }
                 }
             }
@@ -626,13 +639,13 @@ impl World {
                     return false;
                 }
             }
-            if let Some(boss) = &mut self.boss {
+            if let Some(boss) = self.boss.as_mut().filter(|b| b.veil <= 0.0) {
                 if (s.x - boss.x).abs() < 1.7 && s.z > boss.z - 1.4 && from < boss.z + 1.5 {
                     // Im Anmarsch halb gedeckt, sonst fällt er vor dem eigentlichen Kampf.
                     boss.health -= s.damage * if boss.z - self.dist > BOSS_GAP + 1.0 { 0.33 } else { 1.0 };
                     boss.flash = 1.0;
                     self.events.push(Event::Hit { x: s.x, z: boss.z - 1.4, weapon: s.weapon });
-                    if s.weapon == Weapon::Rocket {
+                    if s.weapon == Weapon::Rocket && self.rng.chance(0.15) {
                         self.events.push(Event::Blast { x: s.x, z: boss.z - 1.4, radius: 1.0 });
                     }
                     return false;
@@ -829,7 +842,8 @@ impl World {
         }
         self.crates.retain(|c| c.health > 0.0);
 
-        // Staubsauger und Sägen
+        // Staubsauger, Sägen und Rollendes
+        let fighting = self.boss.is_some();
         for i in 0..self.hazards.len() {
             let h = &mut self.hazards[i];
             match h.kind {
@@ -841,6 +855,12 @@ impl World {
                     h.angle += dt * 9.0;
                 }
                 HazardKind::Saw => h.angle += h.speed * dt,
+                // Unterwegs setzt es sich erst in Sichtweite in Bewegung.
+                HazardKind::Roller if fighting || h.z - self.dist < 38.0 => {
+                    h.z -= h.speed * dt;
+                    h.angle += h.speed / ROLLER * dt;
+                }
+                HazardKind::Roller => {}
             }
             let (hx, hz, angle, kind) = (h.x, h.z, h.angle, h.kind);
             if (hz - self.dist).abs() > 7.0 {
@@ -851,6 +871,7 @@ impl World {
                 let (dx, dz) = (k.x - hx, k.z - hz);
                 match kind {
                     HazardKind::Vacuum => dx * dx + dz * dz < 0.72,
+                    HazardKind::Roller => dx * dx + dz * dz < ROLLER * ROLLER,
                     HazardKind::Saw => {
                         let along = dx * c + dz * s;
                         let across = dz * c - dx * s;
@@ -920,10 +941,12 @@ impl World {
         let Some(mut b) = self.boss.take() else { return };
         b.flash = (b.flash - dt * 7.0).max(0.0);
         b.act = (b.act - dt * 1.4).max(0.0);
+        b.veil = (b.veil - dt).max(0.0);
         b.phase += dt * 5.0;
         if b.health <= 0.0 {
             self.kills += 1;
             self.zones.clear();
+            self.hazards.retain(|h| h.kind != HazardKind::Roller);
             let level = self.level.unwrap_or(4 + self.round * 3) as f32;
             self.fish += (if b.kind == BossKind::Alpha { 18.0 } else { 55.0 } + level * 4.0) * self.loadout.fish;
             self.events.push(Event::BossDown { kind: b.kind, x: b.x, z: b.z });
@@ -934,7 +957,7 @@ impl World {
             if self.generator.is_some() {
                 self.round += 1;
                 if let Some(g) = &mut self.generator {
-                    let more = g.endless_round(self.round);
+                    let more = g.endless_round();
                     self.length = more.iter().find(|e| matches!(e.what, What::Boss { .. })).map_or(self.length, |e| e.z);
                     self.track.drain(..self.next);
                     self.next = 0;
@@ -965,13 +988,24 @@ impl World {
         let mut lane = |x: f32, half: f32, left: f32, dash: bool| {
             self.zones.push(Zone { x, z: self.dist, shape: Shape::Lane(half), left, total: left, dash });
         };
-        // Angriffsarten: 0 Sturmlauf, 1 Meute, 2 Wurf, 3 Strahlen auf zwei von drei Bahnen
+        // Angriffsarten: 0 Sturmlauf, 1 Meute, 2 Wurf, 3 Strahlen auf zwei von drei Bahnen,
+        // 4 Welle über alle drei Bahnen nacheinander, 5 Rollendes, 6 unsichtbar hinter einer Meute
         let order: &[u8] = match b.kind {
             BossKind::Alpha => &[0, 1],
             BossKind::Bruno => &[0, 1, 0, 2],
             BossKind::Robot => &[3, 2, 1, 3],
             BossKind::Poodle => &[2, 1, 0, 2],
             BossKind::Cerberus => &[2, 3, 0, 1],
+            BossKind::Miner => &[5, 0, 5, 1],
+            BossKind::Thunder => &[3, 4, 2, 4],
+            BossKind::Admiral => &[5, 1, 4, 0],
+            BossKind::Sputnik => &[2, 4, 3, 2],
+            BossKind::Magma => &[5, 2, 0, 4],
+            BossKind::Dachshund => &[0, 1, 5, 1],
+            BossKind::Santa => &[5, 1, 2, 5],
+            BossKind::Doctor => &[2, 6, 3, 1],
+            BossKind::Nightmare => &[6, 4, 2, 3],
+            BossKind::Baron => &[1, 6, 5, 4, 3],
         };
         match order[b.turn % order.len()] {
             0 => {
@@ -979,11 +1013,15 @@ impl World {
                 lane(b.goal, 1.45, 1.35 * pace, true);
                 b.wait = 3.4 * pace;
             }
-            1 => {
-                let breed = if matches!(b.kind, BossKind::Alpha | BossKind::Bruno) { Breed::Pug } else { Breed::Shepherd };
-                let n = 7 + self.level.unwrap_or(8) / 2 + if angry { 4 } else { 0 };
+            attack @ (1 | 6) => {
+                if attack == 6 {
+                    b.veil = 2.4;
+                }
+                let breed = if matches!(b.kind, BossKind::Alpha | BossKind::Bruno | BossKind::Nightmare) { Breed::Pug } else { Breed::Shepherd };
+                let n = 7 + (self.level.unwrap_or(8) / 2).min(12) + if angry { 4 } else { 0 };
                 let x = b.x;
-                let health = (b.full * 0.012).max(breed.health());
+                // Große Meuten bestehen aus schwächeren Hunden, sonst decken sie den Boss endlos.
+                let health = (b.full * (0.17 / n as f32).min(0.012)).max(breed.health());
                 b.goal = -b.x.signum() * self.rng.range(1.0, 2.6);
                 self.spawn(What::Pack { breed, n, health, x, spread: 2.6 }, b.z + 1.5);
                 b.wait = 3.0 * pace;
@@ -998,6 +1036,24 @@ impl World {
                 }
                 b.goal = self.rng.range(-2.6, 2.6);
                 b.wait = 3.2 * pace;
+            }
+            4 => {
+                // Hinter der Welle ist es sicher: in die Bahn wechseln, die schon getroffen ist.
+                let side = self.rng.sign();
+                for i in 0..3 {
+                    lane((i as f32 - 1.0) * side * HALF * 0.667, HALF * 0.333, (1.3 + i as f32 * 0.75) * pace.max(0.85), false);
+                }
+                b.goal = 0.0;
+                b.wait = 4.4 * pace;
+            }
+            5 => {
+                let n = if angry { 4 } else { 3 };
+                for i in 0..n {
+                    let x = if i == 0 { self.x } else { (self.rng.below(3) as f32 - 1.0) * 2.9 };
+                    self.spawn(What::Roller { x: x.clamp(-3.4, 3.4), speed: 9.5 }, b.z + i as f32 * 6.0);
+                }
+                b.goal = self.rng.range(-2.4, 2.4);
+                b.wait = 4.0 * pace;
             }
             _ => {
                 let free = self.rng.below(3);
@@ -1066,12 +1122,13 @@ impl World {
             for z in &self.zones {
                 let (Shape::Circle(r) | Shape::Lane(r)) = z.shape;
                 let overlap = (r + width - (x - z.x).abs()).max(0.0);
-                score -= overlap * 14.0;
+                // Was gleich einschlägt, zählt mehr als das Übernächste.
+                score -= overlap * (18.0 - z.left * 8.0).clamp(4.0, 16.0);
             }
-            for h in self.hazards.iter().filter(|h| h.z > self.dist - 3.0 && h.z < self.dist + 11.0) {
+            for h in self.hazards.iter().filter(|h| h.z > self.dist - 3.0 && h.z < self.dist + if h.kind == HazardKind::Roller { 17.0 } else { 11.0 }) {
                 let there = match h.kind {
                     HazardKind::Vacuum => (h.x + h.speed * ((h.z - self.dist) / RUN_SPEED).max(0.0)).clamp(-HALF, HALF),
-                    HazardKind::Saw => h.x,
+                    HazardKind::Saw | HazardKind::Roller => h.x,
                 };
                 let need = width + if h.kind == HazardKind::Saw { SAW } else { 0.9 };
                 score -= (need - (x - there).abs()).max(0.0) * 9.0;

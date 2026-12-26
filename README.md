@@ -1,16 +1,30 @@
-# Runner Cats
+<div align="center">
 
-Crowd Runner mit Katzen gegen Hunde: Dein Rudel rennt von allein durch düstere Neonstraßen, schießt auf alles vor sich
-und wächst durch Tore. 2,5D-Ansicht von hinten, vier Welten, 20 Level, fünf Bosse und ein Endlosmodus.
+# 🐾 Runner Cats
 
-Eigenständiges Spiel: Figuren, Kulissen, Schrift aus Neonröhren, Musik und Geräusche entstehen im Programm selbst.
-Einzige fremde Datei ist die Schrift „Russo One“ (SIL Open Font License, siehe `assets/OFL-RussoOne.txt`).
+**Ein Rudel. Eine Straße. Viel zu viele Hunde.**
 
-## Starten
+![Trailer: Das Katzenrudel rennt durch sechs Welten](docs/trailer.webp)
 
-`start.cmd` baut bei Bedarf und startet das Spiel. Voraussetzung ist Rust (`cargo`).
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust) ![Welten](https://img.shields.io/badge/Welten-14-ff2f9a) ![Level](https://img.shields.io/badge/Level-50-20e0ff) ![Bosse](https://img.shields.io/badge/Bosse-15-ff4030)
 
-## Steuerung
+</div>
+
+Crowd Runner in 2,5D-Ansicht von hinten: Dein Katzenrudel rennt und schießt von allein, du lenkst.
+Tore lassen das Rudel wachsen, Kisten bringen Waffen und Drohnen, und am Ende jedes Levels wartet ein Hund,
+der größer ist als alle davor.
+
+Figuren, Kulissen, Musik und Geräusche entstehen vollständig im Programm. Es gibt keine einzige Bild-, Modell- oder Klangdatei.
+
+## Losrennen
+
+```
+git clone https://github.com/mandexelvis/Runner-Cats
+cd Runner-Cats
+start.cmd
+```
+
+`start.cmd` baut bei Bedarf und startet das Spiel unter Windows. Du brauchst dafür nur [Rust](https://rustup.rs).
 
 | Taste | Wirkung |
 | --- | --- |
@@ -19,30 +33,70 @@ Einzige fremde Datei ist die Schrift „Russo One“ (SIL Open Font License, sie
 | Esc | Pause |
 | F11 | Vollbild |
 
-## Ablauf
+## 14 Welten
 
-- **Tore:** Blau hilft, Rot schadet, Gold verbessert Waffen. Schüsse auf Zahlentore erhöhen deren Zahl.
+| | |
+| :---: | :---: |
+| ![Neonstadt](docs/neon.jpg)<br>**Neonstadt** · Boss: Bulldozer Bruno | ![Nebelhafen](docs/harbor.jpg)<br>**Nebelhafen** · Boss: K-9000 |
+| ![Rummelplatz](docs/fair.jpg)<br>**Rummelplatz** · Boss: Madame Pudel | ![Zwingerfestung](docs/fortress.jpg)<br>**Zwingerfestung** · Boss: Zerberus |
+| ![Tropfsteinhöhle](docs/cave.jpg)<br>**Tropfsteinhöhle** · Boss: Grubenhund Gustav | ![In den Wolken](docs/clouds.jpg)<br>**In den Wolken** · Boss: Donnerdogge |
+| ![Unter Wasser](docs/sea.jpg)<br>**Unter Wasser** · Boss: Admiral Seehund | ![Weltraumstation](docs/station.jpg)<br>**Weltraumstation** · Boss: Kommandant Sputnik |
+| ![Lavaplanet](docs/lava.jpg)<br>**Lavaplanet** · Boss: Magmastiff | ![Idyllische Wiese](docs/meadow.jpg)<br>**Idyllische Wiese** · Boss: Waldi der Endlose |
+| ![Weihnachtsmarkt](docs/christmas.jpg)<br>**Weihnachtsmarkt** · Boss: Knecht Wuffrecht | ![Horror-Tierheim](docs/shelter.jpg)<br>**Horror-Tierheim** · Boss: Doktor Maulkorb |
+| ![Albtraum](docs/nightmare.jpg)<br>**Albtraum** · Boss: Nachtmops | ![Friedhof](docs/graveyard.jpg)<br>**Friedhof** · Boss: Baron Knochen |
+
+Ab der Höhle tragen die Hunde passende Kopfbedeckung, und dem Rudel rollt etwas entgegen: Felsbrocken, Seeminen,
+Schneebälle, Kürbisse oder ein sehr großes Auge.
+
+## Bosse
+
+| | |
+| :---: | :---: |
+| ![Admiral Seehund](docs/boss_admiral.jpg) | ![Nachtmops](docs/boss_nightmare.jpg) |
+| ![Magmastiff](docs/boss_magma.jpg) | ![Baron Knochen](docs/boss_baron.jpg) |
+
+Rote Flächen kündigen den nächsten Einschlag an. Manche Bosse stürmen vor, andere rufen ihre Meute, schicken eine Welle
+über alle drei Bahnen, lassen etwas rollen oder werden kurz unverwundbar.
+
+## So funktioniert es
+
+- **Tore:** Blau hilft, Rot schadet, Gold verbessert Waffen. Schüsse fliegen durch jedes Tor hindurch und erhöhen dabei
+  die Zahl von Plus- und Minustoren.
 - **Waffen:** Wollknäuel-Werfer, Gräten-Gatling, Laserpointer, Thunfisch-Raketen, Fellblitz.
 - **Kisten** geben beim Zerschießen ihren Inhalt frei; dagegenlaufen kostet Katzen.
-- **Staubsauger und Sägen** lassen sich nicht zerstören, nur umlaufen.
-- **Bosse** kündigen Angriffe mit roten Flächen an.
+- **Staubsauger, Sägen und Rollendes** lassen sich nicht zerstören, nur umlaufen.
 - **Fische** kaufen dauerhafte Ausrüstung und bleiben auch nach Niederlagen erhalten.
+- **Endlos:** Welt auf Welt, immer schwerer. Vom 1. Dezember bis 6. Januar beginnt der Lauf auf dem Weihnachtsmarkt.
+
+| | |
+| :---: | :---: |
+| ![Titelbild](docs/title.jpg) | ![Levelauswahl](docs/levels.jpg) |
+| ![Ausrüstung](docs/gear.jpg) | ![Sieg](docs/won.jpg) |
 
 Spielstand und Einstellungen liegen unter `%APPDATA%\RunnerCats`.
 
-## Aufbau
+## Unter der Haube
+
+Eigener Renderer auf [miniquad](https://github.com/not-fl3/miniquad): Instanzen, Schattenkarte, Spiegelung auf nasser
+Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 
 | Datei | Inhalt |
 | --- | --- |
 | `src/track.rs` | Welten, Waffen, Tore und Streckenbau; Gegner richten sich nach der erwarteten Rudelstärke |
 | `src/sim.rs` | Spielablauf ohne Grafik, dazu der eingebaute Mitspieler |
-| `src/gfx.rs`, `src/shaders.rs` | Renderer: Schatten, Spiegelung, Überstrahlen, gekrümmter Horizont |
-| `src/models.rs`, `src/scenery.rs`, `src/glyphs.rs` | Figuren, Kulissen und Neonschrift |
+| `src/gfx.rs`, `src/shaders.rs` | Renderer, Beläge und Himmel |
+| `src/models.rs`, `src/outfits.rs` | Katzen, Hunde, Bosse und Kopfbedeckungen |
+| `src/scenery.rs`, `src/worlds.rs`, `src/glyphs.rs` | Kulissen und Neonschrift |
 | `src/scene.rs`, `src/fx.rs` | Szenenaufbau, Kamera und Effekte |
 | `src/play.rs`, `src/main.rs`, `src/ui.rs` | Lauf, Menüs und Anzeigen |
 | `src/audio.rs` | Musik und Geräusche |
 
-## Prüfen
+### Prüfen
 
-- `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei den ganzen Feldzug durch.
-- `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, ohne den Spielstand anzufassen.
+- `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 50 Level durch.
+- `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, `runner-cats --film <Ordner>` die Einzelbilder des Trailers.
+  Beides rührt den Spielstand nicht an.
+
+## Fremdes
+
+Die Schrift „Russo One“ steht unter der SIL Open Font License, siehe [assets/OFL-RussoOne.txt](assets/OFL-RussoOne.txt).

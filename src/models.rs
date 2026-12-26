@@ -2,10 +2,11 @@
 //! Figuren sind etwa dreifach groß gebaut und werden beim Zeichnen verkleinert.
 
 use crate::gfx::{MeshId, Renderer};
-use crate::glyphs;
 use crate::mesh::*;
+use crate::outfits;
 use crate::sculpt::Clay;
-use crate::track::{BossKind, Breed, Weapon};
+use crate::track::{Area, BossKind, Breed, Weapon};
+use crate::worlds;
 use macroquad::math::{Mat4, Vec3, vec2, vec3};
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
@@ -52,13 +53,19 @@ pub struct DogRig {
     pub heads: Vec<(Vec3, f32)>,
     pub rump: Vec3,
     pub scale: f32,
+    /// Halbmesser des Kopfes, damit Hüte passen.
+    pub head_size: f32,
+    /// Nur Bosse: Kopfschmuck, gebaut für einen Kopf mit Halbmesser 1.
+    pub hat: Option<MeshId>,
 }
 
 pub struct Models {
     pub cat: CatRig,
     pub dogs: HashMap<Breed, DogRig>,
+    /// Kopfbedeckung der gewöhnlichen Hunde je Welt.
+    pub hats: HashMap<Area, MeshId>,
+    pub rollers: HashMap<Area, MeshId>,
     pub bosses: HashMap<BossKind, DogRig>,
-    pub signs: HashMap<char, MeshId>,
     pub quad: MeshId,
     pub flat: MeshId,
     pub ball: MeshId,
@@ -236,7 +243,7 @@ fn gun(weapon: Weapon) -> Geometry {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Ears {
+pub enum Ears {
     Up,
     Folded,
     Hanging,
@@ -244,24 +251,24 @@ enum Ears {
 
 /// Maße eines Hundes; daraus entstehen alle Rassen.
 #[derive(Clone, Copy)]
-struct Build {
-    length: f32,
-    height: f32,
-    chest: f32,
-    hip: f32,
-    neck: f32,
-    head: f32,
-    snout: f32,
-    ears: Ears,
-    fur: u32,
-    dark: u32,
-    light: u32,
-    scale: f32,
-    spikes: bool,
-    eye: Color4,
+pub struct Build {
+    pub length: f32,
+    pub height: f32,
+    pub chest: f32,
+    pub hip: f32,
+    pub neck: f32,
+    pub head: f32,
+    pub snout: f32,
+    pub ears: Ears,
+    pub fur: u32,
+    pub dark: u32,
+    pub light: u32,
+    pub scale: f32,
+    pub spikes: bool,
+    pub eye: Color4,
 }
 
-fn build(breed: Breed) -> Build {
+pub fn build(breed: Breed) -> Build {
     let base = Build {
         length: 1.7,
         height: 1.35,
@@ -362,7 +369,7 @@ fn ring(b: &mut Builder, center: Vec3, tilt: f32, radius: f32, thick: f32, color
 }
 
 /// `hot` legt glühende Risse ins Fell.
-fn dog(r: &mut Renderer, s: Build, hot: bool, cell: f32) -> DogRig {
+pub fn dog(r: &mut Renderer, s: Build, hot: bool, cell: f32) -> DogRig {
     let (fur, dark, light) = (hex(s.fur), hex(s.dark), hex(s.light));
     let half = s.length / 2.0;
     let paint = move |p: Vec3, c: Color4| -> Color4 {
@@ -442,6 +449,8 @@ fn dog(r: &mut Renderer, s: Build, hot: bool, cell: f32) -> DogRig {
         heads: vec![(vec3(0.0, s.height + s.neck, -half - 0.36), 0.0)],
         rump: vec3(0.0, s.height + 0.15, half + s.hip * 0.7),
         scale: s.scale,
+        head_size: s.head,
+        hat: None,
     }
 }
 
@@ -540,6 +549,7 @@ fn boss(r: &mut Renderer, kind: BossKind) -> DogRig {
             rig.extra = Some(r.add_mesh(&b.finish()));
             rig
         }
+        _ => outfits::boss(r, kind),
     }
 }
 
@@ -604,6 +614,8 @@ fn robot(r: &mut Renderer) -> DogRig {
         heads: vec![(vec3(0.0, 2.45, -1.35), 0.0)],
         rump: vec3(0.0, 1.8, 1.1),
         scale: 1.4,
+        head_size: 0.5,
+        hat: None,
     }
 }
 
@@ -717,18 +729,12 @@ impl Models {
     pub fn new(r: &mut Renderer) -> Models {
         let cat = cat(r);
         let dogs = Breed::ALL.into_iter().map(|b| (b, dog(r, build(b), false, 0.095))).collect();
-        let bosses = [BossKind::Alpha, BossKind::Bruno, BossKind::Robot, BossKind::Poodle, BossKind::Cerberus]
-            .into_iter()
+        let bosses = std::iter::once(BossKind::Alpha)
+            .chain(Area::ALL.into_iter().map(Area::boss))
             .map(|k| (k, boss(r, k)))
             .collect();
-        let signs = glyphs::GATE_SIGNS
-            .chars()
-            .map(|c| {
-                let mut b = Builder::new();
-                glyphs::letter(&mut b, c, Vec3::ZERO, Vec3::X, 0.62, 0.075, tint_lamp(2.6));
-                (c, r.add_mesh(&b.finish()))
-            })
-            .collect();
+        let hats = Area::ALL.into_iter().filter_map(|a| outfits::hat(a).map(|g| (a, r.add_mesh(&g)))).collect();
+        let rollers = Area::ALL.into_iter().map(|a| (a, r.add_mesh(&worlds::roller(a)))).collect();
         let make = |r: &mut Renderer, f: &dyn Fn(&mut Builder)| {
             let mut b = Builder::new();
             f(&mut b);
@@ -807,8 +813,9 @@ impl Models {
         Models {
             cat,
             dogs,
+            hats,
+            rollers,
             bosses,
-            signs,
             quad: r.add_mesh(&quad(Vec3::Y, true)),
             flat: r.add_mesh(&quad(Vec3::NEG_Z, true)),
             ball,

@@ -1,5 +1,6 @@
 //! Prüft den Spielablauf mit dem eingebauten Mitspieler.
 
+use crate::difficulty::Difficulty;
 use crate::save::{Progress, Upgrade};
 use crate::sim::*;
 use crate::track::*;
@@ -27,18 +28,18 @@ fn shop(progress: &mut Progress) {
     }
 }
 
-#[test]
-fn campaign_can_be_won() {
-    let mut progress = Progress::default();
+/// Spielt alle Level nacheinander und liefert die Zahl der Versuche.
+fn campaign(difficulty: Difficulty) -> usize {
+    let mut progress = Progress { difficulty, ..Default::default() };
     let mut total = 0;
     for level in 0..LEVELS {
         let mut tries = 0;
         loop {
             tries += 1;
-            let world = play(Some(level), progress.loadout(), (total + tries) as u64 * 31 + 5, 240.0);
+            let world = play(Some(level), progress.loadout(Some(level)), (total + tries) as u64 * 31 + 5, 400.0);
             progress.fish += world.reward();
             println!(
-                "Level {:2} Versuch {tries}: {:?} nach {:3.0} s, {:3} Katzen (max {:3}), {:3} Hunde, {:3} Fische, Boss {:?}",
+                "{difficulty:?} Level {:2} Versuch {tries}: {:?} nach {:3.0} s, {:3} Katzen (max {:3}), {:3} Hunde, {:3} Fische, Boss {:?}",
                 level + 1, world.state, world.time, world.count, world.most, world.kills, world.reward(),
                 world.boss.as_ref().map(|b| (b.health / b.full * 100.0) as i32)
             );
@@ -48,12 +49,72 @@ fn campaign_can_be_won() {
                 progress.complete(level, world.stars());
                 break;
             }
-            assert!(tries < 9, "Level {} ist zu schwer", level + 1);
+            progress.fail(level);
+            assert!(tries < 40, "{difficulty:?}: Level {} ist zu schwer", level + 1);
         }
         total += tries;
     }
-    println!("{total} Versuche, Ausrüstung {:?}", progress.upgrades);
-    assert!(total <= 125, "Der Feldzug ist zu zäh: {total} Versuche");
+    println!("{difficulty:?}: {total} Versuche, Ausrüstung {:?}", progress.upgrades);
+    total
+}
+
+#[test]
+fn campaign_can_be_won_easy() {
+    assert!(campaign(Difficulty::Easy) <= 70);
+}
+
+#[test]
+fn campaign_can_be_won_normal() {
+    assert!(campaign(Difficulty::Normal) <= 90);
+}
+
+#[test]
+fn campaign_can_be_won_hard() {
+    assert!(campaign(Difficulty::Hard) <= 130);
+}
+
+#[test]
+fn campaign_can_be_won_brutal() {
+    assert!(campaign(Difficulty::Brutal) <= 200);
+}
+
+#[test]
+fn shots_are_weaker_behind_gates() {
+    let damage = |difficulty, gates: usize| {
+        let mut world = World::new(Some(0), Loadout { difficulty, ..Loadout::basic() }, 1);
+        for i in 0..gates {
+            world.gates.push(GatePair::fixed(12.0 + i as f32, [Op::Drone, Op::Drone]));
+        }
+        world.place(What::Crate { x: 0.0, health: 1.0e4, prize: Prize::Drone }, 18.0);
+        while world.dist < 9.0 {
+            world.step(&Input::default(), 1.0 / 60.0);
+        }
+        1.0e4 - world.crates[0].health
+    };
+    for d in Difficulty::ALL {
+        let (free, one, two) = (damage(d, 0), damage(d, 1), damage(d, 2));
+        assert!((one / free - d.rules().behind_gate).abs() < 0.02, "{d:?}: {one} statt {free}");
+        assert!((two - one).abs() < 0.01 * one, "zwei Tore schwächen nur einmal");
+    }
+}
+
+#[test]
+fn spite_helps_only_where_you_are_stuck() {
+    let mut p = Progress::default();
+    p.fail(3);
+    p.fail(3);
+    assert!((p.loadout(Some(3)).power - (1.0 + 2.0 * p.difficulty.rules().spite)).abs() < 1e-4);
+    assert_eq!((p.loadout(Some(4)).power, p.loadout(None).power), (1.0, 1.0));
+    p.complete(3, 1);
+    assert_eq!(p.loadout(Some(3)).power, 1.0);
+}
+
+#[test]
+fn old_record_moves_to_easy() {
+    let old: Progress = serde_json::from_str(r#"{"fish": 5, "stars": [3], "best": 900}"#).unwrap();
+    let new = old.migrate();
+    assert_eq!((new.records, new.difficulty, new.fish), ([900, 0, 0, 0], Difficulty::Normal, 5));
+    assert!(!serde_json::to_string(&new).unwrap().contains("best\""));
 }
 
 #[test]
@@ -185,7 +246,7 @@ fn upgrades_cost_and_end() {
         assert_eq!(p.step(u), u.most());
     }
     assert!(p.fish > 0 && p.fish < 1_000_000);
-    assert_eq!(p.loadout().drones, 2);
+    assert_eq!(p.loadout(None).drones, 2);
 }
 
 /// Schreibt wirklich auf die Platte, darum nur auf Zuruf und mit umgeleitetem `APPDATA`:
@@ -194,11 +255,11 @@ fn upgrades_cost_and_end() {
 #[ignore]
 fn progress_survives_saving() {
     assert!(!crate::save::folder().exists(), "nur mit leerem, umgeleitetem Ordner ausführen");
-    let mut p = Progress { fish: 77, best: 1234, ..Default::default() };
+    let mut p = Progress { fish: 77, records: [0, 1234, 0, 0], ..Default::default() };
     p.complete(2, 3);
     crate::save::store_progress(&p);
     let q = crate::save::load_progress();
-    assert_eq!((q.fish, q.best, q.stars_of(2), q.stars_of(3)), (77, 1234, 3, 0));
+    assert_eq!((q.fish, q.records[1], q.stars_of(2), q.stars_of(3)), (77, 1234, 3, 0));
     std::fs::write(crate::save::folder().join("progress.json"), "kaputt").unwrap();
     assert_eq!(crate::save::load_progress().fish, 0);
     assert!(crate::save::folder().join("progress.defekt").exists(), "Unlesbares wird aufgehoben");

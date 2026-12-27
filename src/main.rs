@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod audio;
+mod difficulty;
 mod fx;
 mod gfx;
 mod glyphs;
@@ -27,6 +28,7 @@ mod util;
 mod worlds;
 
 use audio::{Audio, Cue, Mood};
+use difficulty::Difficulty;
 use macroquad::prelude::*;
 use play::{Exit, Play};
 use save::{Progress, Settings, Upgrade};
@@ -97,7 +99,7 @@ impl Game {
     pub fn start(&mut self, level: Option<usize>) {
         let seed = (miniquad::date::now() * 1000.0) as u64;
         self.view.reset();
-        let loadout = self.progress.loadout();
+        let loadout = self.progress.loadout(level);
         let world = if level.is_some() { World::new(level, loadout, seed) } else { World::endless(endless_area(), loadout, seed) };
         self.mode = Mode::Play(Box::new(Play::new(world)));
         self.ui.rewind();
@@ -213,9 +215,13 @@ impl Game {
                     }
                 }
                 self.purse();
-                if self.progress.best > 0 {
-                    self.ui.right(&format!("Endlos-Rekord {} m", self.progress.best), w - 40.0, 88.0, 22.0, DIM);
+                let best = *self.progress.record();
+                if best > 0 {
+                    let text = format!("Endlos-Rekord ({}) {best} m", self.progress.difficulty.name());
+                    self.ui.right(&text, w - 40.0, 88.0, 22.0, DIM);
                 }
+                self.ui.text("Schwierigkeit", w - 640.0, h - 128.0, 24.0, PALE);
+                self.difficulties(w - 640.0, h - 112.0);
             }
             Page::Levels => {
                 self.heading("LEVELAUSWAHL", CYAN);
@@ -245,6 +251,7 @@ impl Game {
                 if self.back() {
                     page = Page::Title;
                 }
+                self.difficulties(w / 2.0 + 12.0, h - 110.0);
             }
             Page::Gear => {
                 self.heading("AUSRÜSTUNG", GOLD);
@@ -306,7 +313,7 @@ impl Game {
                 self.ui.panel(Rect::new(left - 40.0, 180.0, 1120.0, 560.0), CYAN);
                 let lines = [
                     ("Steuern", "Maus oder A und D. Dein Rudel schießt von allein."),
-                    ("Tore", "Blau hilft, Rot schadet, Gold rüstet auf. Schüsse gehen durch, Zahlen wachsen."),
+                    ("Tore", "Blau hilft, Rot schadet, Gold rüstet auf. Schüsse dahinter sind schwächer."),
                     ("Kisten", "Zerschießen bringt den Inhalt. Dagegenlaufen kostet Katzen."),
                     ("Gefahren", "Weiche Staubsaugern, Sägen und Rollendem aus. Nichts hält sie auf."),
                     ("Hunde", "Jeder Hund, der durchkommt, kostet Katzen. Bulldoggen gleich mehrere."),
@@ -338,6 +345,23 @@ impl Game {
 
     fn heading(&self, text: &str, color: Color) {
         self.ui.neon(text, self.ui.w / 2.0 - self.ui.width(text, 76.0) / 2.0, 130.0, 76.0, color);
+    }
+
+    /// Vier Knöpfe zur Wahl der Schwierigkeit, darunter die Regeln der gewählten.
+    fn difficulties(&mut self, x: f32, y: f32) {
+        for (i, d) in Difficulty::ALL.into_iter().enumerate() {
+            let chosen = d == self.progress.difficulty;
+            let color = if chosen { [GREEN, CYAN, GOLD, RED][i] } else { DIM };
+            let r = Rect::new(x + i as f32 * 146.0, y, 134.0, 44.0);
+            if self.ui.button(r, d.name(), color, true) && !chosen {
+                self.progress.difficulty = d;
+                self.store();
+            }
+            if chosen {
+                self.ui.rect(Rect::new(r.x - 8.0, y + 50.0, r.w, 4.0), color);
+            }
+        }
+        self.ui.text(&self.progress.difficulty.summary(), x - 6.0, y + 80.0, 17.0, PALE);
     }
 
     fn purse(&self) {

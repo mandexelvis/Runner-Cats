@@ -61,7 +61,7 @@ fn page(game: &mut Game, wanted: Page) {
     game.progress.fish = 640;
     game.progress.upgrades = [4, 3, 2, 1, 0, 1];
     game.progress.stars = vec![3, 2, 3, 1, 2, 3];
-    game.progress.best = 1834;
+    *game.progress.record() = 1834;
     if let Mode::Menu(p, _) = &mut game.mode {
         *p = wanted;
     } else {

@@ -61,7 +61,10 @@ Rote Flächen kündigen den nächsten Einschlag an. Manche Bosse stürmen vor, a
 ## So funktioniert es
 
 - **Tore:** Blau hilft, Rot schadet, Gold verbessert Waffen. Schüsse fliegen durch jedes Tor hindurch und erhöhen dabei
-  die Zahl von Plus- und Minustoren.
+  die Zahl von Plus- und Minustoren. Dahinter richten sie weniger an, also gut zielen.
+- **Schwierigkeit:** Gemütlich, Normal, Schwer oder Krallenhart, jederzeit im Menü umstellbar. Höhere Stufen bringen
+  zähere Hunde, schwächere Schüsse hinter Toren und mehr Fische. Der Endlos-Rekord zählt je Stufe.
+- **Trotz:** Jede Niederlage im selben Level gibt beim nächsten Versuch etwas mehr Schaden.
 - **Waffen:** Wollknäuel-Werfer, Gräten-Gatling, Laserpointer, Thunfisch-Raketen, Fellblitz.
 - **Kisten** geben beim Zerschießen ihren Inhalt frei; dagegenlaufen kostet Katzen.
 - **Staubsauger, Sägen und Rollendes** lassen sich nicht zerstören, nur umlaufen.
@@ -83,6 +86,7 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 | Datei | Inhalt |
 | --- | --- |
 | `src/track.rs` | Welten, Waffen, Tore und Streckenbau; Gegner richten sich nach der erwarteten Rudelstärke |
+| `src/difficulty.rs` | Schwierigkeitsstufen und ihre Regeln |
 | `src/sim.rs` | Spielablauf ohne Grafik, dazu der eingebaute Mitspieler |
 | `src/gfx.rs`, `src/shaders.rs` | Renderer, Beläge und Himmel |
 | `src/models.rs`, `src/outfits.rs` | Katzen, Hunde, Bosse und Kopfbedeckungen |
@@ -95,7 +99,7 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 
 ### Prüfen
 
-- `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 50 Level durch.
+- `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 50 Level auf jeder Stufe durch.
 - `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, `runner-cats --listen <Ordner>` schreibt alle Musikstücke und Geräusche als WAV, `runner-cats --film <Ordner>` die Einzelbilder des Trailers.
   Beides rührt den Spielstand nicht an.
 

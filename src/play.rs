@@ -21,6 +21,8 @@ pub struct Summary {
     pub fish: i32,
     pub stars: u8,
     pub record: bool,
+    /// Schadensbonus für den nächsten Versuch.
+    pub spite: f32,
 }
 
 pub struct Play {
@@ -140,15 +142,17 @@ impl Play {
         let stars = if won { world.stars() } else { 0 };
         match world.level {
             Some(level) if won => progress.complete(level, stars),
+            Some(level) => progress.fail(level),
             None => {
                 let far = world.dist as i32;
-                record = far > progress.best;
-                progress.best = progress.best.max(far);
+                let best = &mut progress.records[world.loadout.difficulty as usize];
+                record = far > *best;
+                *best = far.max(*best);
                 progress.best_kills = progress.best_kills.max(world.kills);
             }
-            _ => {}
         }
-        Summary { won, fish, stars, record }
+        let spite = world.level.map_or(0.0, |l| progress.spite(l));
+        Summary { won, fish, stars, record, spite }
     }
 
     /// Wer abbricht, behält die gesammelten Fische.
@@ -274,7 +278,7 @@ impl Play {
             None => format!("{} m", w.dist as i32),
         };
         ui.text(&title, 34.0, 50.0, 32.0, PALE);
-        ui.text(w.area.name(), 34.0, 78.0, 20.0, DIM);
+        ui.text(&format!("{} – {}", w.area.name(), w.loadout.difficulty.name()), 34.0, 78.0, 20.0, DIM);
         ui.right(&format!("{}", w.fish as i32), ui.w - 78.0, 50.0, 32.0, GOLD);
         ui.fish(ui.w - 52.0, 40.0, 24.0, GOLD);
         ui.right(&format!("{} Hunde", w.kills), ui.w - 34.0, 80.0, 20.0, DIM);
@@ -362,6 +366,7 @@ impl Play {
         row("Hunde verjagt", format!("{}", w.kills), PALE);
         row("Fische", format!("+{}", s.fish), GOLD);
         if !s.won && w.level.is_some() {
+            row("Trotzbonus", format!("+{:.0} % Schaden", s.spite * 100.0), GREEN);
             row("Tipp", "Ausrüstung verbessern!".into(), CYAN);
         }
         let last = w.level == Some(LEVELS - 1);

@@ -1,5 +1,6 @@
 //! Einstellungen, Fortschritt und Ausrüstung unter %APPDATA%\RunnerCats.
 
+use crate::difficulty::Difficulty;
 use crate::sim::Loadout;
 use crate::track::LEVELS;
 use serde::{Deserialize, Serialize};
@@ -81,12 +82,29 @@ pub struct Progress {
     /// Sterne je Level, 0 heißt noch nicht geschafft.
     pub stars: Vec<u8>,
     pub upgrades: [usize; 6],
-    /// Beste Strecke im Endlosmodus in Metern.
+    pub difficulty: Difficulty,
+    /// Beste Strecke im Endlosmodus in Metern, je Schwierigkeitsstufe.
+    pub records: [i32; 4],
+    /// Zuletzt verlorenes Level und die Niederlagen dort in Folge.
+    pub stuck: (usize, u32),
+    /// Rekord aus der Zeit vor den Stufen, siehe `migrate`.
+    #[serde(skip_serializing)]
     pub best: i32,
     pub best_kills: u32,
 }
 
 impl Progress {
+    /// Die alten Regeln entsprachen am ehesten der leichtesten Stufe.
+    pub fn migrate(mut self) -> Progress {
+        self.records[Difficulty::Easy as usize] = self.records[Difficulty::Easy as usize].max(self.best);
+        self.best = 0;
+        self
+    }
+
+    pub fn record(&mut self) -> &mut i32 {
+        &mut self.records[self.difficulty as usize]
+    }
+
     pub fn stars_of(&self, level: usize) -> u8 {
         self.stars.get(level).copied().unwrap_or(0)
     }
@@ -100,7 +118,19 @@ impl Progress {
         level == 0 || self.stars_of(level - 1) > 0
     }
 
+    pub fn fail(&mut self, level: usize) {
+        self.stuck = (level, if self.stuck.0 == level { self.stuck.1 + 1 } else { 1 });
+    }
+
+    /// Schadensbonus „Trotz“ nach Niederlagen im selben Level.
+    pub fn spite(&self, level: usize) -> f32 {
+        if self.stuck.0 == level { (self.stuck.1 as f32 * self.difficulty.rules().spite).min(1.5) } else { 0.0 }
+    }
+
     pub fn complete(&mut self, level: usize, stars: u8) {
+        if self.stuck.0 == level {
+            self.stuck.1 = 0;
+        }
         self.stars.resize(LEVELS, 0);
         self.stars[level] = self.stars[level].max(stars);
     }
@@ -123,15 +153,18 @@ impl Progress {
         true
     }
 
-    pub fn loadout(&self) -> Loadout {
+    /// Ausrüstung für ein Level, im Endlosmodus `None`.
+    pub fn loadout(&self, level: Option<usize>) -> Loadout {
         let s = |u| self.step(u) as f32;
+        let spite = level.map_or(0.0, |l| self.spite(l));
         Loadout {
             cats: 5 + 2 * self.step(Upgrade::Cats) as i32,
-            power: 1.0 + 0.08 * s(Upgrade::Power),
+            power: (1.0 + 0.08 * s(Upgrade::Power)) * (1.0 + spite),
             rate: 1.0 + 0.06 * s(Upgrade::Rate),
-            fish: 1.0 + 0.1 * s(Upgrade::Nose),
+            fish: (1.0 + 0.1 * s(Upgrade::Nose)) * self.difficulty.rules().fish,
             catnip: 1.0 + 0.08 * s(Upgrade::Catnip),
             drones: self.step(Upgrade::Drone),
+            difficulty: self.difficulty,
         }
     }
 }
@@ -174,7 +207,7 @@ pub fn store_settings(settings: &Settings) {
 }
 
 pub fn load_progress() -> Progress {
-    load("progress.json")
+    load::<Progress>("progress.json").migrate()
 }
 
 pub fn store_progress(progress: &Progress) {

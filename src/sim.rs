@@ -1,6 +1,7 @@
 //! Spielablauf ohne jede Grafik: Rudel, Hunde, Geschosse, Tore und Bosse.
 //! `x` läuft quer zur Fahrbahn, `z` wächst in Laufrichtung.
 
+use crate::difficulty::Difficulty;
 use crate::track::*;
 use crate::util::{Rng, ease};
 
@@ -21,11 +22,12 @@ pub struct Loadout {
     pub fish: f32,
     pub catnip: f32,
     pub drones: usize,
+    pub difficulty: Difficulty,
 }
 
 impl Loadout {
     pub fn basic() -> Loadout {
-        Loadout { cats: 5, power: 1.0, rate: 1.0, fish: 1.0, catnip: 1.0, drones: 0 }
+        Loadout { cats: 5, power: 1.0, rate: 1.0, fish: 1.0, catnip: 1.0, drones: 0, difficulty: Difficulty::Normal }
     }
 }
 
@@ -71,6 +73,8 @@ pub struct Shot {
     pub damage: f32,
     pub left: f32,
     pub drone: bool,
+    /// Durch ein Tor geflogen und dadurch geschwächt.
+    dulled: bool,
     pierce: i32,
     last: usize,
 }
@@ -521,8 +525,14 @@ impl World {
             if self.track[self.next].z > self.dist + ahead {
                 break;
             }
-            let event = self.track[self.next].clone();
+            let mut event = self.track[self.next].clone();
             self.next += 1;
+            let rules = self.loadout.difficulty.rules();
+            match &mut event.what {
+                What::Pack { health, .. } | What::Crate { health, .. } => *health *= rules.health_at(self.level),
+                What::Boss { health, .. } => *health *= rules.boss,
+                _ => {}
+            }
             self.spawn(event.what, event.z);
         }
 
@@ -578,6 +588,7 @@ impl World {
                     damage,
                     left: RANGE / speed,
                     drone: false,
+                    dulled: false,
                     pierce: if self.weapon == Weapon::Laser { 2 } else { 0 },
                     last: usize::MAX,
                 });
@@ -617,6 +628,7 @@ impl World {
                         damage,
                         left: 0.8,
                         drone: true,
+                        dulled: false,
                         pierce: 0,
                         last: usize::MAX,
                     });
@@ -629,6 +641,7 @@ impl World {
     }
 
     fn move_shots(&mut self, dt: f32) {
+        let behind_gate = self.loadout.difficulty.rules().behind_gate;
         let mut shots = std::mem::take(&mut self.shots);
         shots.retain_mut(|s| {
             let from = s.z;
@@ -639,6 +652,7 @@ impl World {
                 return false;
             }
             // Schüsse fliegen durch jedes Tor; Zahlentore wachsen dabei.
+            // Dahinter richten sie weniger an, auch wenn mehrere Tore im Weg stehen nur einmal.
             for gate in &mut self.gates {
                 if from < gate.z && s.z >= gate.z && gate.z > self.dist {
                     let side = usize::from(s.x > 0.0);
@@ -646,6 +660,10 @@ impl World {
                         *v = (*v + gate.gain * s.damage).min(gate.limit);
                         gate.pulse[side] = 1.0;
                         self.events.push(Event::GateHit { x: s.x, z: gate.z, good: *v >= 0.0 });
+                    }
+                    if !s.dulled {
+                        s.dulled = true;
+                        s.damage *= behind_gate;
                     }
                 }
             }
@@ -797,7 +815,7 @@ impl World {
             }
             self.events.push(Event::Bite { x, z });
             // Je größer das Rudel, desto mehr Katzen erwischt ein Biss.
-            let n = (breed.bite() as f32 * self.weight().sqrt()).round() as i32;
+            let n = (breed.bite() as f32 * self.weight().sqrt() * self.loadout.difficulty.rules().bite).round() as i32;
             self.lose(if self.raging > 0.0 { (n / 2).max(1) } else { n }, Some(cat), x, z);
             if breed == Breed::Bulldog {
                 let d = &mut self.dogs[i];
@@ -1082,6 +1100,7 @@ impl World {
                 b.wait = 3.6 * pace;
             }
         }
+        b.wait *= self.loadout.difficulty.rules().pause;
     }
 
     fn tidy(&mut self) {

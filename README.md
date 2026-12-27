@@ -37,7 +37,7 @@ start.cmd
 
 | | |
 | :---: | :---: |
-| ![Neonstadt](docs/neon.jpg)<br>**Neonstadt** · Boss: Bulldozer Bruno | ![Nebelhafen](docs/harbor.jpg)<br>**Nebelhafen** · Boss: K-9000 |
+| ![Neonstadt](docs/neon.jpg)<br>**Neonstadt** · Boss: Bulldozer Bruno | ![Nebelhafen](docs/harbor.jpg)<br>**Nebelhafen** · Boss: Killerwaldi |
 | ![Rummelplatz](docs/fair.jpg)<br>**Rummelplatz** · Boss: Madame Pudel | ![Zwingerfestung](docs/fortress.jpg)<br>**Zwingerfestung** · Boss: Zerberus |
 | ![Tropfsteinhöhle](docs/cave.jpg)<br>**Tropfsteinhöhle** · Boss: Grubenhund Gustav | ![In den Wolken](docs/clouds.jpg)<br>**In den Wolken** · Boss: Donnerdogge |
 | ![Unter Wasser](docs/sea.jpg)<br>**Unter Wasser** · Boss: Admiral Seehund | ![Weltraumstation](docs/station.jpg)<br>**Weltraumstation** · Boss: Kommandant Sputnik |
@@ -106,3 +106,6 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 ## Fremdes
 
 Die Schrift „Russo One“ steht unter der SIL Open Font License, siehe [assets/OFL-RussoOne.txt](assets/OFL-RussoOne.txt).
+Alle Lizenztexte der eingebauten Bibliotheken stehen in [THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt) und im Spiel
+unter Hilfe, „Lizenzen“. Wer das Spiel weitergibt, legt die Datei neben die EXE. Nach Änderungen an den Abhängigkeiten
+erneuert `sh licenses.sh` die Sammlung; `sh check.sh` meldet, wenn sie veraltet ist.

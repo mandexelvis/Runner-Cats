@@ -277,7 +277,7 @@ impl BossKind {
         match self {
             BossKind::Alpha => "Rudelführer",
             BossKind::Bruno => "Bulldozer Bruno",
-            BossKind::Robot => "K-9000",
+            BossKind::Robot => "Killerwaldi",
             BossKind::Poodle => "Madame Pudel",
             BossKind::Cerberus => "Zerberus",
             BossKind::Miner => "Grubenhund Gustav",

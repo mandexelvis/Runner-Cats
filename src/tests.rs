@@ -262,5 +262,7 @@ fn progress_survives_saving() {
     assert_eq!((q.fish, q.records[1], q.stars_of(2), q.stars_of(3)), (77, 1234, 3, 0));
     std::fs::write(crate::save::folder().join("progress.json"), "kaputt").unwrap();
     assert_eq!(crate::save::load_progress().fish, 0);
+    let licenses = std::fs::read_to_string(crate::save::write_licenses().unwrap()).unwrap();
+    assert!(licenses.contains("Russo One") && licenses.contains("macroquad v"));
     assert!(crate::save::folder().join("progress.defekt").exists(), "Unlesbares wird aufgehoben");
 }

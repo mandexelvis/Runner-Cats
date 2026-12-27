@@ -174,6 +174,14 @@ pub fn folder() -> PathBuf {
     base.join("RunnerCats")
 }
 
+/// Legt die Lizenztexte der eingebauten Bibliotheken ab, damit sie auch der einzelnen EXE beiliegen.
+pub fn write_licenses() -> io::Result<PathBuf> {
+    fs::create_dir_all(folder())?;
+    let path = folder().join("THIRD-PARTY-LICENSES.txt");
+    fs::write(&path, include_str!("../THIRD-PARTY-LICENSES.txt"))?;
+    Ok(path)
+}
+
 fn load<T: Default + for<'a> Deserialize<'a>>(name: &str) -> T {
     let path = folder().join(name);
     let Ok(text) = fs::read_to_string(&path) else { return T::default() };

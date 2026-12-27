@@ -330,6 +330,13 @@ impl Game {
                 if self.back() {
                     page = Page::Title;
                 }
+                let r = Rect::new(w / 2.0 + 30.0, h - 116.0, 300.0, 60.0);
+                if self.ui.button(r, "Lizenzen", CYAN, true) {
+                    let opened = save::write_licenses().and_then(|path| std::process::Command::new("notepad.exe").arg(path).spawn());
+                    if let Err(e) = opened {
+                        eprintln!("Lizenzen nicht angezeigt: {e}");
+                    }
+                }
             }
         }
         if let Some(level) = start {

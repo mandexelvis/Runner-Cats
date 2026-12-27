@@ -5,7 +5,8 @@
 
 use crate::util::Rng;
 
-pub const LEVELS: usize = 50;
+pub const LEVELS_PER_AREA: usize = 5;
+pub const LEVELS: usize = Area::ALL.len() * LEVELS_PER_AREA;
 /// Halbe Fahrbahnbreite.
 pub const HALF: f32 = 4.6;
 
@@ -45,14 +46,9 @@ impl Area {
         Area::Graveyard,
     ];
 
-    /// Die vier Stadtwelten haben fünf Level, alle weiteren drei.
-    pub fn levels(self) -> usize {
-        if (self as usize) < 4 { 5 } else { 3 }
-    }
-
     /// Nummer des ersten Levels dieser Welt.
     pub fn first_level(self) -> usize {
-        Area::ALL[..self as usize].iter().map(|a| a.levels()).sum()
+        self as usize * LEVELS_PER_AREA
     }
 
     /// Ab der Höhle rollt den Katzen etwas entgegen.
@@ -345,8 +341,8 @@ pub struct Generator {
 const SEGMENT: f32 = 40.0;
 
 impl Generator {
-    pub fn new(level: usize, area: Area, seed: u64) -> Generator {
-        let l = level as f32;
+    pub fn new(depth: f32, area: Area, seed: u64) -> Generator {
+        let l = depth;
         // Nach der Stadt steigt die Härte flacher, denn die Ausrüstung ist bald ausgereizt.
         let hard = l.min(20.0) + (l - 20.0).max(0.0) * 0.4;
         Generator {
@@ -357,7 +353,7 @@ impl Generator {
             boost: 1.0,
             drones: 0.0,
             weapon: Weapon::Yarn,
-            level,
+            level: depth as usize,
             area,
             difficulty: 0.6 + hard * 0.026,
             segment: 0,
@@ -543,17 +539,30 @@ impl Generator {
 }
 
 pub fn area_of(level: usize) -> Area {
-    Area::ALL.into_iter().rfind(|a| a.first_level() <= level).unwrap_or(Area::Neon)
+    Area::ALL[(level / LEVELS_PER_AREA).min(Area::ALL.len() - 1)]
+}
+
+/// Wie weit fortgeschritten ein Level für die Härte zählt. Nach der Stadt geht es langsamer voran,
+/// denn die Ausrüstung ist bald ausgereizt.
+pub fn depth(level: usize) -> f32 {
+    let l = level as f32;
+    l.min(20.0) + (l - 20.0).max(0.0) * 0.6
 }
 
 pub fn boss_of(level: usize) -> BossKind {
-    let area = area_of(level);
-    if level + 1 == area.first_level() + area.levels() { area.boss() } else { BossKind::Alpha }
+    if level % LEVELS_PER_AREA == LEVELS_PER_AREA - 1 { area_of(level).boss() } else { BossKind::Alpha }
 }
 
 /// Fester Bauplan eines Levels: gleiche Nummer, gleiche Strecke.
 pub fn level_events(level: usize) -> Vec<Event> {
-    let mut generator = Generator::new(level, area_of(level), 0xCA75 + level as u64 * 7919);
+    // Diese Strecken waren so ungünstig gewürfelt, dass selbst volle Ausrüstung kaum half.
+    let salt = match level + 1 {
+        52 | 60 => 1,
+        56 | 63 | 65 => 2,
+        51 => 3,
+        _ => 0,
+    };
+    let mut generator = Generator::new(depth(level), area_of(level), 0xCA75 + level as u64 * 7919 + salt * 104_729);
     let mut out = Vec::new();
     for _ in 0..(6 + level / 4).min(12) {
         generator.segment(&mut out);

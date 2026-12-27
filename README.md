@@ -6,7 +6,7 @@
 
 ![Trailer: Das Katzenrudel rennt durch sechs Welten](docs/trailer.webp)
 
-![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust) ![Welten](https://img.shields.io/badge/Welten-14-ff2f9a) ![Level](https://img.shields.io/badge/Level-50-20e0ff) ![Bosse](https://img.shields.io/badge/Bosse-15-ff4030)
+![Rust](https://img.shields.io/badge/Rust-2024-orange?logo=rust) ![Welten](https://img.shields.io/badge/Welten-14-ff2f9a) ![Level](https://img.shields.io/badge/Level-70-20e0ff) ![Bosse](https://img.shields.io/badge/Bosse-15-ff4030)
 
 </div>
 
@@ -34,6 +34,8 @@ start.cmd
 | F11 | Vollbild |
 
 ## 14 Welten
+
+Jede Welt hat fünf Level, im letzten wartet ihr Boss.
 
 | | |
 | :---: | :---: |
@@ -101,7 +103,7 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 
 ### Prüfen
 
-- `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 50 Level auf jeder Stufe durch.
+- `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 70 Level auf jeder Stufe durch.
 - `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, `runner-cats --listen <Ordner>` schreibt alle Musikstücke und Geräusche als WAV, `runner-cats --film <Ordner>` die Einzelbilder des Trailers.
   Beides rührt den Spielstand nicht an.
 

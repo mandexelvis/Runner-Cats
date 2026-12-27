@@ -35,7 +35,7 @@ use macroquad::prelude::*;
 use play::{Exit, Play};
 use save::{Progress, Settings, Upgrade};
 use sim::{Loadout, State, World};
-use track::{Area, LEVELS};
+use track::{Area, LEVELS, LEVELS_PER_AREA};
 use ui::{CYAN, DIM, GOLD, GREEN, NIGHT, PALE, PINK, RED, Ui, fade};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -234,7 +234,7 @@ impl Game {
                     ui.panel(Rect::new(left, y, 582.0, 78.0), color);
                     ui.text(area.name(), left + 18.0, y + 36.0, 23.0, color);
                     ui.text(area.boss().name(), left + 18.0, y + 60.0, 15.0, DIM);
-                    for i in 0..area.levels() {
+                    for i in 0..LEVELS_PER_AREA {
                         let level = area.first_level() + i;
                         let r = Rect::new(left + 246.0 + i as f32 * 66.0, y + 9.0, 56.0, 42.0);
                         let on = self.progress.unlocked(level);

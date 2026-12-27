@@ -2,7 +2,7 @@
 
 use crate::difficulty::Difficulty;
 use crate::sim::Loadout;
-use crate::track::LEVELS;
+use crate::track::{LEVELS, LEVELS_PER_AREA};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use std::{fs, io};
@@ -94,11 +94,39 @@ pub struct Progress {
 }
 
 impl Progress {
-    /// Die alten Regeln entsprachen am ehesten der leichtesten Stufe.
+    /// Übernimmt Stände älterer Fassungen. Deren Regeln entsprachen am ehesten der leichtesten Stufe.
     pub fn migrate(mut self) -> Progress {
+        self.widen();
         self.records[Difficulty::Easy as usize] = self.records[Difficulty::Easy as usize].max(self.best);
         self.best = 0;
         self
+    }
+
+    /// Früher gab es 50 Level: Da hatten die Welten ab der Höhle nur drei Level, das dritte mit dem Boss.
+    /// In besiegten Welten zählen die neuen Level mit einem Stern als geschafft, damit niemand zurückfällt.
+    fn widen(&mut self) {
+        const CITY: usize = 20;
+        const OLD_LEVELS: usize = 50;
+        if self.stars.len() > OLD_LEVELS {
+            return;
+        }
+        let moved = |old: usize| match old.checked_sub(CITY) {
+            Some(n) => CITY + n / 3 * LEVELS_PER_AREA + if n % 3 == 2 { LEVELS_PER_AREA - 1 } else { n % 3 },
+            None => old,
+        };
+        let old = std::mem::take(&mut self.stars);
+        if old.is_empty() {
+            return;
+        }
+        self.stars.resize(LEVELS, 0);
+        for (i, stars) in old.into_iter().enumerate() {
+            let level = moved(i);
+            self.stars[level] = stars;
+            if i >= CITY && (i - CITY) % 3 == 2 && stars > 0 {
+                self.stars[level - 2..level].fill(1);
+            }
+        }
+        self.stuck.0 = moved(self.stuck.0);
     }
 
     pub fn record(&mut self) -> &mut i32 {

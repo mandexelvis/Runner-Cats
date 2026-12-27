@@ -60,17 +60,17 @@ fn campaign(difficulty: Difficulty) -> usize {
 
 #[test]
 fn campaign_can_be_won_easy() {
-    assert!(campaign(Difficulty::Easy) <= 70);
+    assert!(campaign(Difficulty::Easy) <= 90);
 }
 
 #[test]
 fn campaign_can_be_won_normal() {
-    assert!(campaign(Difficulty::Normal) <= 90);
+    assert!(campaign(Difficulty::Normal) <= 110);
 }
 
 #[test]
 fn campaign_can_be_won_hard() {
-    assert!(campaign(Difficulty::Hard) <= 130);
+    assert!(campaign(Difficulty::Hard) <= 140);
 }
 
 #[test]
@@ -115,6 +115,21 @@ fn old_record_moves_to_easy() {
     let new = old.migrate();
     assert_eq!((new.records, new.difficulty, new.fish), ([900, 0, 0, 0], Difficulty::Normal, 5));
     assert!(!serde_json::to_string(&new).unwrap().contains("best\""));
+}
+
+#[test]
+fn old_levels_move_to_wider_areas() {
+    // 30 von 50 Leveln geschafft, zuletzt das erste der Weltraumstation
+    let mut stars = vec![0; 50];
+    stars[..30].fill(3);
+    let new = Progress { stars, stuck: (30, 2), ..Default::default() }.migrate();
+    let station = Area::Station.first_level();
+    assert_eq!((new.open_level(), new.stuck), (station + 1, (station + 1, 2)));
+    assert_eq!(new.stars[20..25], [3, 3, 1, 1, 3]);
+    assert_eq!((new.stars.len(), new.clone().migrate().stars), (LEVELS, new.stars.clone()));
+    // Alles geschafft bleibt alles geschafft
+    let done = Progress { stars: vec![2; 50], ..Default::default() }.migrate();
+    assert!(done.stars.iter().all(|s| *s > 0) && done.stars[LEVELS - 1] == 2);
 }
 
 #[test]
@@ -203,10 +218,9 @@ fn number_gates_still_grow_when_shot() {
 
 #[test]
 fn areas_cover_all_levels() {
-    assert_eq!(Area::ALL.iter().map(|a| a.levels()).sum::<usize>(), LEVELS);
     for (i, area) in Area::ALL.into_iter().enumerate() {
         assert_eq!(area as usize, i);
-        let last = area.first_level() + area.levels() - 1;
+        let last = area.first_level() + LEVELS_PER_AREA - 1;
         assert_eq!((area_of(area.first_level()), area_of(last)), (area, area));
         assert_eq!(boss_of(last), area.boss());
         assert_eq!(Area::ALL.iter().filter(|a| a.boss() == area.boss()).count(), 1);

@@ -1,5 +1,6 @@
 //! Schwierigkeitsstufen und was sie am Spiel ändern.
 
+use crate::track::depth;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
@@ -34,7 +35,7 @@ impl Rules {
     /// Am Anfang fehlt noch Ausrüstung, spät ist sie ausgereizt: Dort zählt der Aufschlag nur teilweise.
     pub fn health_at(&self, level: Option<usize>) -> f32 {
         let share = level.map_or(0.6, |l| {
-            let l = l as f32;
+            let l = depth(l);
             (0.35 + l * 0.13).min(1.0) - ((l - 18.0) / 12.0).clamp(0.0, 1.0) * 0.75
         });
         1.0 + (self.health - 1.0) * share

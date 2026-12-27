@@ -276,7 +276,7 @@ impl World {
         let track = match level {
             Some(l) => level_events(l),
             None => {
-                let mut g = Generator::new(0, area, seed);
+                let mut g = Generator::new(0.0, area, seed);
                 let first = g.endless_round();
                 generator = Some(g);
                 first
@@ -983,7 +983,7 @@ impl World {
             self.kills += 1;
             self.zones.clear();
             self.hazards.retain(|h| h.kind != HazardKind::Roller);
-            let level = self.level.unwrap_or(4 + self.round * 3) as f32;
+            let level = self.level.map_or((4 + self.round * 3) as f32, depth);
             self.fish += (if b.kind == BossKind::Alpha { 18.0 } else { 55.0 } + level * 4.0) * self.loadout.fish;
             self.events.push(Event::BossDown { kind: b.kind, x: b.x, z: b.z });
             for d in &mut self.dogs {
@@ -1054,7 +1054,7 @@ impl World {
                     b.veil = 2.4;
                 }
                 let breed = if matches!(b.kind, BossKind::Alpha | BossKind::Bruno | BossKind::Nightmare) { Breed::Pug } else { Breed::Shepherd };
-                let n = 7 + (self.level.unwrap_or(8) / 2).min(12) + if angry { 4 } else { 0 };
+                let n = 7 + (self.level.map_or(8, |l| depth(l) as usize) / 2).min(12) + if angry { 4 } else { 0 };
                 let x = b.x;
                 // Große Meuten bestehen aus schwächeren Hunden, sonst decken sie den Boss endlos.
                 let health = (b.full * (0.17 / n as f32).min(0.012)).max(breed.health());
@@ -1115,7 +1115,7 @@ impl World {
     /// Fische am Ende eines Laufs, einschließlich Siegprämie.
     pub fn reward(&self) -> i32 {
         let bonus = match (self.state, self.level) {
-            (State::Won, Some(level)) => 20.0 + level as f32 * 5.0 + (self.count as f32).sqrt() * 2.0,
+            (State::Won, Some(level)) => 20.0 + depth(level) * 5.0 + (self.count as f32).sqrt() * 2.0,
             _ => 0.0,
         };
         (self.fish + bonus * self.loadout.fish).round() as i32

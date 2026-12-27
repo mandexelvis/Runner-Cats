@@ -379,6 +379,7 @@ name = "runner-cats"
 version = "0.1.0"
 dependencies = [
  "macroquad",
+ "quad-snd",
  "serde",
  "serde_json",
 ]

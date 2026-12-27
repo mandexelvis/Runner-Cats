@@ -4,6 +4,7 @@
 //! Helligkeitsumfang und Kantenglättung, Überstrahlen, Abstimmung auf den Schirm.
 //! Die Welt liegt relativ zum Rudel: Kamera nahe dem Ursprung, vorn ist -Z.
 
+use crate::pace::Pace;
 use crate::mesh::{Geometry, Vertex};
 use crate::shaders::*;
 use macroquad::math::{Mat4, Vec2, Vec3, vec2, vec3};
@@ -258,6 +259,52 @@ pub struct Renderer {
     targets: Option<Targets>,
     pub shadows: bool,
     pub reflections: bool,
+    /// Auflösung an die Leistung der Grafikkarte anpassen.
+    pub adaptive: bool,
+    pub pace: Pace,
+    timer: Timer,
+}
+
+/// Misst, wie lange die Grafikkarte an der Szene arbeitet, ohne auf sie zu warten.
+#[derive(Default)]
+struct Timer {
+    query: gl::GLuint,
+    waiting: bool,
+}
+
+impl Timer {
+    /// Ergebnis der letzten Messung in ms, sobald es vorliegt.
+    fn result(&mut self) -> Option<f32> {
+        if !self.waiting {
+            return None;
+        }
+        let mut ready = 0;
+        unsafe { gl::glGetQueryObjectiv(self.query, gl::GL_QUERY_RESULT_AVAILABLE, &mut ready) };
+        if ready == 0 {
+            return None;
+        }
+        let mut nanoseconds = 0;
+        unsafe { gl::glGetQueryObjectui64v(self.query, gl::GL_QUERY_RESULT, &mut nanoseconds) };
+        self.waiting = false;
+        Some(nanoseconds as f32 / 1.0e6)
+    }
+
+    /// Beginnt eine Messung, sofern keine mehr aussteht.
+    fn begin(&mut self) -> bool {
+        if self.waiting {
+            return false;
+        }
+        if self.query == 0 {
+            unsafe { gl::glGenQueries(1, &mut self.query) };
+        }
+        unsafe { gl::glBeginQuery(gl::GL_TIME_ELAPSED, self.query) };
+        true
+    }
+
+    fn end(&mut self) {
+        unsafe { gl::glEndQuery(gl::GL_TIME_ELAPSED) };
+        self.waiting = true;
+    }
 }
 
 fn uniform_layout() -> UniformBlockLayout {
@@ -403,6 +450,9 @@ impl Renderer {
             targets: None,
             shadows: true,
             reflections: true,
+            adaptive: false,
+            pace: Pace::new(),
+            timer: Timer::default(),
         }
     }
 
@@ -478,7 +528,12 @@ impl Renderer {
         let window = window::screen_size();
         let aspect = window.0 / window.1.max(1.0);
         // Sehr große Fenster kleiner rechnen, das Bild wird am Ende gestreckt.
-        let scale = (1300.0 / window.1).min(1.0);
+        let gpu = self.timer.result();
+        if self.adaptive {
+            self.pace.frame(macroquad::time::get_frame_time() * 1000.0, gpu);
+        }
+        let scale = (1300.0 / window.1).min(1.0) * if self.adaptive { self.pace.scale() } else { 1.0 };
+        let timing = self.timer.begin();
         let size = (((window.0 * scale) as u32).max(16), ((window.1 * scale) as u32).max(16));
         if self.targets.as_ref().is_none_or(|t| t.size != size) {
             if let Some(old) = self.targets.take() {
@@ -574,6 +629,9 @@ impl Renderer {
         ctx.apply_uniforms(UniformsSource::table(&PostUniforms { texel: texel(targets.size, 0.0), mood }));
         ctx.draw(0, 3, 1);
         ctx.end_render_pass();
+        if timing {
+            self.timer.end();
+        }
         self.targets = Some(targets);
     }
 }

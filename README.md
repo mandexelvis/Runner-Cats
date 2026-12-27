@@ -95,7 +95,9 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 | `src/play.rs`, `src/main.rs`, `src/ui.rs` | Lauf, Menüs und Anzeigen |
 | `src/music.rs`, `src/neon.rs` | Musik: je Welt ein eigenes Stück in drei Spuren (Fläche, Lauf, Boss) |
 | `src/synth.rs` | Instrumente, Trommeln, Hall und Tierstimmen |
-| `src/audio.rs` | Geräusche, Bossstimmen und Überblendung |
+| `src/audio.rs` | Geräusche und Bossstimmen |
+| `src/jukebox.rs` | Lädt und überblendet die Musik im Hintergrund |
+| `src/pace.rs` | Passt die Auflösung der Szene an die Grafikkarte an |
 
 ### Prüfen
 

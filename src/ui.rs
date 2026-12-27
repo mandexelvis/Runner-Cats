@@ -15,6 +15,22 @@ pub fn fade(c: Color, a: f32) -> Color {
     Color::new(c.r, c.g, c.b, c.a * a)
 }
 
+/// Schriftgrößen in Bildpunkten, die im Speicher liegen; alles dazwischen wird skaliert.
+/// Jede weitere Größe müsste macroquad mitten im Spiel nachtragen und dafür das ganze
+/// Schriftbild neu zur Grafikkarte schicken, was jedes Mal 10 bis 300 ms kostet.
+const SIZES: [u16; 17] = [12, 14, 16, 18, 20, 22, 24, 28, 32, 38, 46, 56, 68, 84, 104, 128, 160];
+/// Darüber kommen nur Überschriften und Zahlen vor.
+const LARGE: u16 = 60;
+const CAPITALS: &str = " !+-÷×%0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÜ";
+const LETTERS: &str = "abcdefghijklmnopqrstuvwxyzäöüß.,:;?()'\"/–„“·";
+
+/// Vorrätige Größe und der Faktor bis zur gewünschten.
+fn stocked(size: f32) -> (u16, f32) {
+    let size = size.max(4.0);
+    let step = SIZES.into_iter().find(|s| *s as f32 >= size - 0.5).unwrap_or(SIZES[SIZES.len() - 1]);
+    (step, size / step as f32)
+}
+
 pub struct Ui {
     font: Font,
     /// Breite und Höhe in Anzeigeeinheiten.
@@ -35,6 +51,11 @@ impl Ui {
     pub fn new() -> Ui {
         let mut font = load_ttf_font_from_bytes(include_bytes!("../assets/RussoOne-Regular.ttf")).expect("eingebettete Schrift");
         font.set_filter(FilterMode::Linear);
+        // Große Zeichen zuerst, dann füllen die kleinen den Platz besser.
+        for size in SIZES.into_iter().rev() {
+            let letters = if size > LARGE { "" } else { LETTERS };
+            font.populate_font_cache(&CAPITALS.chars().chain(letters.chars()).collect::<Vec<_>>(), size);
+        }
         Ui { font, w: 1600.0, h: 900.0, unit: 1.0, mouse: Vec2::ZERO, click: false, focus: 0, count: 0, moved: false, enter: false, clicked: false }
     }
 
@@ -65,12 +86,14 @@ impl Ui {
     }
 
     pub fn width(&self, text: &str, size: f32) -> f32 {
-        measure_text(text, Some(&self.font), (size * self.unit) as u16, 1.0).width / self.unit
+        let (step, scale) = stocked(size * self.unit);
+        measure_text(text, Some(&self.font), step, scale).width / self.unit
     }
 
     fn raw(&self, text: &str, x: f32, y: f32, size: f32, color: Color) {
         let u = self.unit;
-        let params = TextParams { font: Some(&self.font), font_size: (size * u).max(4.0) as u16, color, ..Default::default() };
+        let (font_size, font_scale) = stocked(size * u);
+        let params = TextParams { font: Some(&self.font), font_size, font_scale, color, ..Default::default() };
         draw_text_ex(text, x * u, y * u, params);
     }
 
@@ -246,5 +269,33 @@ impl Ui {
     /// Umrechnung von Bildpunkten in Anzeigeeinheiten.
     pub fn from_screen(&self, p: Vec2) -> Vec2 {
         p / self.unit
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Fehlt ein Zeichen im Vorrat, hängt das Spiel beim ersten Auftauchen.
+    #[test]
+    fn all_visible_letters_are_stocked() {
+        use crate::track::{Area, BossKind};
+        let known = |c: char| CAPITALS.contains(c) || LETTERS.contains(c);
+        let names = Area::ALL.iter().flat_map(|a| [a.name(), a.boss().name()]).chain([BossKind::Alpha.name()]);
+        let sources = [include_str!("main.rs"), include_str!("play.rs"), include_str!("scene.rs"), include_str!("difficulty.rs"), include_str!("save.rs")];
+        // Umlaute und Sonderzeichen in Zeichenketten stehen stellvertretend für die Texte des Spiels.
+        let special = sources.iter().flat_map(|s| s.lines()).filter(|l| !l.trim_start().starts_with("//")).flat_map(|l| l.chars()).filter(|c| !c.is_ascii());
+        for c in names.flat_map(|n| n.chars()).chain(special) {
+            assert!(known(c), "{c} fehlt");
+        }
+    }
+
+    #[test]
+    fn stocked_sizes_scale_to_the_wanted_one() {
+        for size in [4.0, 12.0, 17.3, 33.0, 101.0, 160.0, 240.0] {
+            let (step, scale) = stocked(size);
+            assert!((step as f32 * scale - size).abs() < 0.01);
+            assert!(size > 160.0 || scale <= 1.05, "{size} wird vergrößert");
+        }
     }
 }

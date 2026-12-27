@@ -7,10 +7,12 @@ mod fx;
 mod gfx;
 mod glyphs;
 mod mesh;
+mod jukebox;
 mod models;
 mod music;
 mod neon;
 mod outfits;
+mod pace;
 mod play;
 mod save;
 mod scene;
@@ -112,6 +114,8 @@ impl Game {
     }
 
     pub async fn frame(&mut self, dt: f32) {
+        // Bildprüfungen brauchen immer die volle Auflösung.
+        self.view.renderer.adaptive = self.persist;
         self.view.renderer.shadows = self.settings.shadows;
         self.view.renderer.reflections = self.settings.reflections;
         self.view.shaking = self.settings.shake;
@@ -159,12 +163,8 @@ impl Game {
         if self.ui.clicked {
             self.audio.play(Cue::Click, get_time());
         }
-        self.audio.update(area, mood, dt).await;
-        // Die nächste Endloswelt gleich zu Beginn der jetzigen laden: Das Laden stockt kurz,
-        // und am Anfang einer Welt stört das nicht.
-        if matches!(&self.mode, Mode::Play(play) if play.world.level.is_none()) {
-            self.audio.prepare(area.ahead(1));
-        }
+        let endless = matches!(&self.mode, Mode::Play(play) if play.world.level.is_none());
+        self.audio.update(area, endless.then(|| area.ahead(1)), mood).await;
     }
 
     fn menu_frame(&mut self, dt: f32) {

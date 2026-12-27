@@ -1,9 +1,10 @@
-//! Geräusche und die Überblendung der Musik; alles entsteht im Programm.
+//! Geräusche; alles entsteht im Programm. Die Musik spielt `jukebox`.
 
+use crate::jukebox::{Jukebox, Wish};
 use crate::music::{self, LAYERS};
 use crate::synth::*;
 use crate::track::{Area, BossKind};
-use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound, set_sound_volume};
+use macroquad::audio::{PlaySoundParams, Sound, load_sound_from_bytes, play_sound};
 use std::{collections::HashMap, f32::consts::TAU, sync::mpsc, thread};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -285,19 +286,6 @@ fn effect(cue: Cue) -> Vec<[f32; 2]> {
     out.iter().enumerate().map(|(i, v)| [v.tanh() * ((total - i) as f32 / 500.0).min(1.0); 2]).collect()
 }
 
-enum Ready {
-    Music(Area, usize, Vec<u8>),
-    Effect(Cue, Vec<u8>),
-}
-
-/// Die drei Spuren einer Welt.
-struct Band {
-    area: Area,
-    layers: [Option<Sound>; LAYERS],
-    levels: [f32; LAYERS],
-    started: bool,
-}
-
 /// Lage der Musik.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Mood {
@@ -308,93 +296,35 @@ pub enum Mood {
 }
 
 pub struct Audio {
-    sender: mpsc::Sender<Ready>,
-    incoming: mpsc::Receiver<Ready>,
-    /// Zuletzt gewünschte Welten; ältere werden freigegeben.
-    bands: Vec<Band>,
-    /// Welt, deren Musik gerade zu hören ist.
-    current: Option<Area>,
+    incoming: mpsc::Receiver<(Cue, Vec<u8>)>,
+    jukebox: Jukebox,
     effects: HashMap<Cue, Sound>,
     last: HashMap<Cue, f64>,
     pub music_volume: f32,
     pub sound_volume: f32,
 }
 
-/// Mehr Welten zugleich lohnen den Speicher nicht: Eine belegt gut 60 MB.
-const MOST_BANDS: usize = 3;
-
 impl Audio {
     /// Erzeugt alles nebenläufig, damit das Fenster sofort reagiert.
     pub fn new() -> Audio {
         let (sender, incoming) = mpsc::channel();
-        let send = sender.clone();
         thread::spawn(move || {
             for cue in cues() {
-                if send.send(Ready::Effect(cue, wav(&effect(cue)))).is_err() {
+                if sender.send((cue, wav(&effect(cue)))).is_err() {
                     return;
                 }
             }
         });
-        Audio { sender, incoming, bands: Vec::new(), current: None, effects: HashMap::new(), last: HashMap::new(), music_volume: 0.5, sound_volume: 0.7 }
+        Audio { incoming, jukebox: Jukebox::new(), effects: HashMap::new(), last: HashMap::new(), music_volume: 0.5, sound_volume: 0.7 }
     }
 
-    /// Stellt die Musik einer Welt bereit, ohne sie schon zu spielen.
-    pub fn prepare(&mut self, area: Area) {
-        if self.bands.iter().any(|b| b.area == area) {
-            return;
-        }
-        if self.bands.len() >= MOST_BANDS {
-            if let Some(old) = self.bands.iter().position(|b| Some(b.area) != self.current) {
-                self.bands.remove(old);
-            }
-        }
-        self.bands.push(Band { area, layers: [const { None }; LAYERS], levels: [0.0; LAYERS], started: false });
-        for layer in 0..LAYERS {
-            let send = self.sender.clone();
-            thread::spawn(move || send.send(Ready::Music(area, layer, wav(&music::track(area, layer)))));
-        }
-    }
-
-    pub async fn update(&mut self, area: Area, mood: Mood, dt: f32) {
-        self.prepare(area);
-        // Höchstens ein Stück je Bild laden, damit nichts stockt.
-        match self.incoming.try_recv() {
-            Ok(Ready::Music(area, layer, bytes)) => {
-                if let Some(band) = self.bands.iter_mut().find(|b| b.area == area) {
-                    band.layers[layer] = load_sound_from_bytes(&bytes).await.ok();
-                }
-            }
-            Ok(Ready::Effect(cue, bytes)) => {
-                if let Ok(sound) = load_sound_from_bytes(&bytes).await {
-                    self.effects.insert(cue, sound);
-                }
-            }
-            Err(_) => {}
-        }
-        // Die alte Welt klingt weiter, bis die neue vollständig ist.
-        if self.bands.iter().any(|b| b.area == area && b.layers.iter().all(Option::is_some)) {
-            self.current = Some(area);
-        }
-        let goal = match mood {
-            Mood::Menu => [0.85, 0.28, 0.0],
-            Mood::Run => [0.45, 0.72, 0.0],
-            Mood::Boss => [0.25, 0.0, 0.78],
-            Mood::Over => [0.8, 0.0, 0.0],
-        };
-        for band in &mut self.bands {
-            let on = Some(band.area) == self.current;
-            if on && !band.started {
-                band.started = true;
-                for sound in band.layers.iter().flatten() {
-                    play_sound(sound, PlaySoundParams { looped: true, volume: 0.0 });
-                }
-            }
-            for (i, sound) in band.layers.iter().enumerate() {
-                let goal = if on { goal[i] } else { 0.0 };
-                band.levels[i] += (goal - band.levels[i]) * (1.0 - (-dt * 2.0).exp());
-                if let Some(sound) = sound.as_ref().filter(|_| band.started) {
-                    set_sound_volume(sound, band.levels[i] * self.music_volume);
-                }
+    /// `next` ist die Welt, die ohne Pause folgen wird.
+    pub async fn update(&mut self, area: Area, next: Option<Area>, mood: Mood) {
+        self.jukebox.set(Wish { area, next, mood, volume: self.music_volume });
+        // Geräusche sind kurz; eines je Bild zu laden fällt nicht auf.
+        if let Ok((cue, bytes)) = self.incoming.try_recv() {
+            if let Ok(sound) = load_sound_from_bytes(&bytes).await {
+                self.effects.insert(cue, sound);
             }
         }
     }

@@ -31,6 +31,7 @@ jobs:
         run: |
           mkdir -p "pack/Runner Cats"
           cp target/release/runner-cats.exe THIRD-PARTY-LICENSES.txt "pack/Runner Cats/"
+          sed 's/$/\r/' LICENSE > "pack/Runner Cats/LICENSE.txt"
           sed 's/$/\r/' .github/LIESMICH.txt > "pack/Runner Cats/LIESMICH.txt"
           cd pack && 7z a -tzip "../RunnerCats-$GITHUB_REF_NAME-windows.zip" "Runner Cats"
           cd .. && sha256sum "RunnerCats-$GITHUB_REF_NAME-windows.zip" | tee -a "$GITHUB_STEP_SUMMARY"

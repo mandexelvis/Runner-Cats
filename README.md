@@ -116,6 +116,11 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 Fassung in `Cargo.toml` und Text in `.github/release-notes.md` anpassen, committen, dann den passenden Tag pushen
 (`git tag v1.0.0`, `git push origin v1.0.0`). GitHub testet, baut und stellt das Release bereit.
 
+## Lizenz
+
+Runner Cats steht unter der [MIT-Lizenz](LICENSE): Du darfst es frei nutzen, ändern und weitergeben, solange der
+Lizenztext dabeibleibt.
+
 ## Fremdes
 
 Die Schrift „Russo One“ steht unter der SIL Open Font License, siehe [assets/OFL-RussoOne.txt](assets/OFL-RussoOne.txt).

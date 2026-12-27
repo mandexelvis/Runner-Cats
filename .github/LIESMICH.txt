@@ -14,4 +14,5 @@ Ruckelt es, schalte in den Einstellungen zuerst die Spiegelungen, dann die Schat
 Dein Spielstand liegt unter %APPDATA%\RunnerCats.
 
 Quelltext: https://github.com/mandexelvis/Runner-Cats
+Lizenz des Spiels: MIT, siehe LICENSE.txt
 Lizenzen der eingebauten Bibliotheken: THIRD-PARTY-LICENSES.txt

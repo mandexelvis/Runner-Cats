@@ -1,7 +1,8 @@
-# Baut bei jedem Tag „v…“ die Windows-Fassung und stellt sie als Release bereit.
+# Testet und baut jeden Stand von main. Bei einem Tag „v…“ stellt es die Windows-Fassung als Release bereit.
 name: Release
 on:
   push:
+    branches: [main]
     tags: ["v*"]
 permissions:
   contents: write
@@ -20,6 +21,7 @@ jobs:
       - name: Rust bereitstellen
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile default --force-non-host
       - name: Tag und Fassung vergleichen
+        if: github.ref_type == 'tag'
         run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
       - name: Tests
         run: cargo test --release --locked
@@ -27,6 +29,13 @@ jobs:
         run: sh licenses.sh --check
       - name: Bauen
         run: cargo build --release --locked
+      - name: Dateieigenschaften prüfen
+        shell: pwsh
+        run: |
+          $info = (Get-Item target/release/runner-cats.exe).VersionInfo
+          $info | Format-List ProductName, ProductVersion, FileVersion, LegalCopyright
+          $version = [regex]::Match((Get-Content Cargo.toml -Raw), '(?m)^version = "(.+?)"').Groups[1].Value
+          if ($info.ProductName -ne 'Runner Cats' -or $info.ProductVersion -ne $version) { exit 1 }
       - name: Packen
         run: |
           mkdir -p "pack/Runner Cats"
@@ -36,6 +45,7 @@ jobs:
           cd pack && 7z a -tzip "../RunnerCats-$GITHUB_REF_NAME-windows.zip" "Runner Cats"
           cd .. && sha256sum "RunnerCats-$GITHUB_REF_NAME-windows.zip" | tee -a "$GITHUB_STEP_SUMMARY"
       - name: Veröffentlichen
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" RunnerCats-*.zip --verify-tag --title "Runner Cats ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

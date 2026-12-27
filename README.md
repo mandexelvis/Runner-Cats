@@ -116,6 +116,18 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 Fassung in `Cargo.toml` und Text in `.github/release-notes.md` anpassen, committen, dann den passenden Tag pushen
 (`git tag v1.0.0`, `git push origin v1.0.0`). GitHub testet, baut und stellt das Release bereit.
 
+## Code signing policy
+
+Die Programme in den [Releases](https://github.com/mandexelvis/Runner-Cats/releases) sind derzeit **nicht signiert**.
+Geplant ist eine Signatur über die [SignPath Foundation](https://signpath.org/), ein Antrag ist noch nicht gestellt.
+
+- **Herkunft:** Jedes Release baut GitHub Actions aus dem Quelltext dieses Repositorys, siehe
+  [release.yml](.github/workflows/release.yml).
+- **Committers, reviewers and approvers:** [mandexelvis](https://github.com/mandexelvis)
+- **Privacy policy:** This program will not transfer any information to other networked systems unless specifically
+  requested by the user or the person installing or operating it.
+- **Deinstallieren:** Programmordner löschen. Spielstand und Einstellungen liegen unter `%APPDATA%\RunnerCats`.
+
 ## Lizenz
 
 Runner Cats steht unter der [MIT-Lizenz](LICENSE): Du darfst es frei nutzen, ändern und weitergeben, solange der

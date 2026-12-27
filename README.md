@@ -18,6 +18,10 @@ Figuren, Kulissen, Musik und Geräusche entstehen vollständig im Programm. Jede
 
 ## Losrennen
 
+**[Fertiges Spiel für Windows herunterladen](https://github.com/mandexelvis/Runner-Cats/releases/latest)**: ZIP entpacken, `runner-cats.exe` starten, fertig.
+
+Oder selbst bauen:
+
 ```
 git clone https://github.com/mandexelvis/Runner-Cats
 cd Runner-Cats
@@ -106,6 +110,11 @@ Straße, HDR mit Überstrahlen und ein gekrümmter Horizont.
 - `sh check.sh` lässt alle Tests laufen. Der eingebaute Mitspieler spielt dabei alle 70 Level auf jeder Stufe durch.
 - `runner-cats --shots <Ordner> [Filter]` legt Ansichten als PNG ab, `runner-cats --listen <Ordner>` schreibt alle Musikstücke und Geräusche als WAV, `runner-cats --film <Ordner>` die Einzelbilder des Trailers.
   Beides rührt den Spielstand nicht an.
+
+### Veröffentlichen
+
+Fassung in `Cargo.toml` und Text in `.github/release-notes.md` anpassen, committen, dann den passenden Tag pushen
+(`git tag v1.0.0`, `git push origin v1.0.0`). GitHub testet, baut und stellt das Release bereit.
 
 ## Fremdes
 

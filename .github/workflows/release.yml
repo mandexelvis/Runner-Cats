@@ -1,0 +1,40 @@
+# Baut bei jedem Tag „v…“ die Windows-Fassung und stellt sie als Release bereit.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      # Dieselbe Toolchain wie beim Entwickeln, dazu passen die beigelegten Lizenztexte.
+      RUSTUP_TOOLCHAIN: 1.100.1-x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust bereitstellen
+        run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile default --force-non-host
+      - name: Tag und Fassung vergleichen
+        run: test "$GITHUB_REF_NAME" = "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)"
+      - name: Tests
+        run: cargo test --release --locked
+      - name: Lizenztexte prüfen
+        run: sh licenses.sh --check
+      - name: Bauen
+        run: cargo build --release --locked
+      - name: Packen
+        run: |
+          mkdir -p "pack/Runner Cats"
+          cp target/release/runner-cats.exe THIRD-PARTY-LICENSES.txt "pack/Runner Cats/"
+          sed 's/$/\r/' .github/LIESMICH.txt > "pack/Runner Cats/LIESMICH.txt"
+          cd pack && 7z a -tzip "../RunnerCats-$GITHUB_REF_NAME-windows.zip" "Runner Cats"
+          cd .. && sha256sum "RunnerCats-$GITHUB_REF_NAME-windows.zip" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Veröffentlichen
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" RunnerCats-*.zip --verify-tag --title "Runner Cats ${GITHUB_REF_NAME#v}" --notes-file .github/release-notes.md

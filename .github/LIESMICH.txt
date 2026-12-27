@@ -1,0 +1,17 @@
+RUNNER CATS
+Ein Rudel. Eine Straße. Viel zu viele Hunde.
+
+Starten: runner-cats.exe doppelklicken. Eine Installation ist nicht nötig.
+Warnt Windows vor einer unbekannten App: "Weitere Informationen", dann "Trotzdem ausführen".
+Das Programm ist nicht signiert, daher die Meldung.
+
+Maus oder A D / Pfeile        Rudel lenken
+Leertaste / rechte Maustaste  Katzenminze, wenn die grüne Leiste voll ist
+Esc                           Pause
+F11                           Vollbild
+
+Ruckelt es, schalte in den Einstellungen zuerst die Spiegelungen, dann die Schatten aus.
+Dein Spielstand liegt unter %APPDATA%\RunnerCats.
+
+Quelltext: https://github.com/mandexelvis/Runner-Cats
+Lizenzen der eingebauten Bibliotheken: THIRD-PARTY-LICENSES.txt
